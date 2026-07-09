@@ -1,0 +1,53 @@
+# name: test/sql/context.test
+# description: memory_context assembles digest, facts and live turns as tiers
+# group: [agentmemory]
+
+require agentmemory
+
+statement ok
+INSERT INTO mem.turns (session_id, role, content, user_id) VALUES
+  ('s1', 'user', 'hello', 'u1'),
+  ('s1', 'assistant', 'hi there', 'u1'),
+  ('s2', 'user', 'other session', 'u1')
+
+statement ok
+INSERT INTO mem.turns (session_id, role, content, user_id, folded) VALUES
+  ('s1', 'user', 'already folded away', 'u1', true)
+
+statement ok
+INSERT INTO mem.digests (session_id, version, content) VALUES
+  ('s1', 1, 'old digest'),
+  ('s1', 2, 'Greeted each other')
+
+statement ok
+INSERT INTO mem.facts (content, embedding, user_id) VALUES
+  ('User prefers dark mode', [1.0, 0.0, 0.0]::FLOAT[], 'u1')
+
+# Only the latest digest, scoped facts, and unfolded turns of the session
+query II
+SELECT tier, count(*) FROM memory_context('s1', query_embedding := [1.0, 0.0, 0.0]::FLOAT[])
+GROUP BY tier ORDER BY tier
+----
+digest	1
+fact	1
+turn	2
+
+query I
+SELECT content FROM memory_context('s1') WHERE tier = 'digest'
+----
+Greeted each other
+
+# Tier ordering: digest first, then facts, then turns in chronological order
+query I
+SELECT tier FROM memory_context('s1', query_embedding := [1.0, 0.0, 0.0]::FLOAT[])
+----
+digest
+fact
+turn
+turn
+
+# A session with no history yields facts only (if any match) and no digest
+query I
+SELECT count(*) FROM memory_context('nope') WHERE tier IN ('digest', 'turn')
+----
+0
