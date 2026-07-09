@@ -149,6 +149,59 @@ SELECT * FROM mem.facts
 WHERE expires_at IS NOT NULL AND expires_at <= now() AND NOT pinned;
 "#;
 
+/// memory_fold_plan: the fold *selection* for one session (ADR-0001), pure
+/// read. When the session's unfolded turns exceed the token budget, returns
+/// the oldest turns to fold so that the kept (newest) window fits within the
+/// fold target, along with the next digest version. Applying the fold is
+/// documented DML the host runs in one transaction (examples/fold.sql), so
+/// the digest content can be the verbatim fallback or an LLM summary.
+///
+/// budget/target default to the mem.meta engine defaults; token counts fall
+/// back to a chars/4 estimate when the host did not supply token_estimate.
+const FOLD_PLAN: &str = r#"
+CREATE OR REPLACE MACRO memory_fold_plan(
+    for_session,
+    budget := NULL,
+    target := NULL
+) AS TABLE
+WITH ordered AS (
+    SELECT
+        t.*,
+        coalesce(t.token_estimate, cast(ceil(length(t.content) / 4.0) AS BIGINT)) AS tokens,
+        sum(coalesce(t.token_estimate, cast(ceil(length(t.content) / 4.0) AS BIGINT)))
+            OVER (ORDER BY t.event_at DESC, t.created_at DESC, t.id) AS kept_tokens,
+        sum(coalesce(t.token_estimate, cast(ceil(length(t.content) / 4.0) AS BIGINT)))
+            OVER () AS total_tokens
+    FROM mem.turns t
+    WHERE t.session_id = for_session AND NOT t.folded
+)
+SELECT
+    o.id,
+    o.role,
+    o.content,
+    o.tokens,
+    o.event_at,
+    (SELECT coalesce(max(version), 0) + 1 FROM mem.digests WHERE session_id = for_session) AS next_version
+FROM ordered o
+WHERE o.total_tokens > coalesce(budget, (SELECT value::BIGINT FROM mem.meta WHERE key = 'budget_tokens'))
+  AND o.kept_tokens > coalesce(target, (SELECT value::BIGINT FROM mem.meta WHERE key = 'fold_target_tokens'))
+ORDER BY o.event_at ASC, o.created_at ASC, o.id;
+"#;
+
+/// memory_fold_needed: sessions whose unfolded turns exceed the token budget —
+/// the observability hook that makes fold neglect visible (ADR-0002).
+const FOLD_NEEDED: &str = r#"
+CREATE OR REPLACE MACRO memory_fold_needed(budget := NULL) AS TABLE
+SELECT
+    session_id,
+    sum(coalesce(token_estimate, cast(ceil(length(content) / 4.0) AS BIGINT))) AS unfolded_tokens,
+    any_value(coalesce(budget, (SELECT value::BIGINT FROM mem.meta WHERE key = 'budget_tokens'))) AS budget_tokens
+FROM mem.turns
+WHERE NOT folded
+GROUP BY session_id
+HAVING unfolded_tokens > budget_tokens;
+"#;
+
 /// Register all read macros. Order matters: memory_context binds against
 /// memory_recall at creation time.
 pub fn register_macros(con: &Connection) -> duckdb::Result<()> {
@@ -156,5 +209,7 @@ pub fn register_macros(con: &Connection) -> duckdb::Result<()> {
     con.execute_batch(CONTEXT)?;
     con.execute_batch(STATS)?;
     con.execute_batch(EXPIRED)?;
+    con.execute_batch(FOLD_PLAN)?;
+    con.execute_batch(FOLD_NEEDED)?;
     Ok(())
 }

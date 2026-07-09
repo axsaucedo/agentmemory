@@ -1,0 +1,149 @@
+# name: test/sql/fold.test
+# description: consolidation fold — memory_fold_plan selection, applied DML, idempotency
+# group: [agentmemory]
+
+require agentmemory
+
+# Engine defaults are seeded in mem.meta at LOAD
+query II
+SELECT key, value FROM mem.meta WHERE key IN ('budget_tokens', 'fold_target_tokens') ORDER BY key
+----
+budget_tokens	8000
+fold_target_tokens	4000
+
+# Five turns with explicit token estimates and timestamps: 100 tokens each,
+# oldest first (t1..t5).
+statement ok
+INSERT INTO mem.turns (session_id, role, content, token_estimate, event_at) VALUES
+  ('s1', 'user',      'turn one',   100, TIMESTAMP '2026-01-01 10:00:00'),
+  ('s1', 'assistant', 'turn two',   100, TIMESTAMP '2026-01-01 10:01:00'),
+  ('s1', 'user',      'turn three', 100, TIMESTAMP '2026-01-01 10:02:00'),
+  ('s1', 'assistant', 'turn four',  100, TIMESTAMP '2026-01-01 10:03:00'),
+  ('s1', 'user',      'turn five',  100, TIMESTAMP '2026-01-01 10:04:00')
+
+# Under budget: empty plan, no session flagged
+query I
+SELECT count(*) FROM memory_fold_plan('s1')
+----
+0
+
+query I
+SELECT count(*) FROM memory_fold_needed()
+----
+0
+
+# Over an explicit budget of 450 with target 250: keep the newest two turns
+# (200 <= 250), fold the oldest three, oldest first
+query II
+SELECT content, next_version FROM memory_fold_plan('s1', budget := 450, target := 250)
+----
+turn one	1
+turn two	1
+turn three	1
+
+query II
+SELECT session_id, unfolded_tokens FROM memory_fold_needed(budget := 450)
+----
+s1	500
+
+# token_estimate fallback: NULL estimates cost ceil(length/4) chars
+statement ok
+INSERT INTO mem.turns (session_id, role, content, event_at) VALUES
+  ('s2', 'user', repeat('x', 400), TIMESTAMP '2026-01-01 10:00:00'),
+  ('s2', 'user', repeat('y', 400), TIMESTAMP '2026-01-01 10:01:00')
+
+query I
+SELECT sum(tokens) FROM memory_fold_plan('s2', budget := 150, target := 0)
+----
+200
+
+# Apply the fold for s1 as documented in examples/fold.sql
+statement ok
+BEGIN TRANSACTION
+
+statement ok
+INSERT INTO mem.digests (session_id, version, content, covers_turns_to)
+SELECT 's1', any_value(next_version),
+    coalesce((SELECT content || e'\n' FROM mem.digests WHERE session_id = 's1' ORDER BY version DESC LIMIT 1), '')
+    || string_agg(role || ': ' || content, e'\n' ORDER BY event_at),
+    max(event_at)
+FROM memory_fold_plan('s1', budget := 450, target := 250)
+HAVING count(*) > 0
+
+statement ok
+UPDATE mem.turns SET folded = true
+WHERE id IN (SELECT id FROM memory_fold_plan('s1', budget := 450, target := 250))
+
+statement ok
+COMMIT
+
+# The digest carries version 1, the verbatim fallback content, and the fold watermark
+query III
+SELECT version, replace(content, chr(10), ' / '), covers_turns_to FROM mem.digests WHERE session_id = 's1'
+----
+1	user: turn one / assistant: turn two / user: turn three	2026-01-01 10:02:00
+
+# Idempotent: the plan is now empty, re-running the DML changes nothing
+query I
+SELECT count(*) FROM memory_fold_plan('s1', budget := 450, target := 250)
+----
+0
+
+statement ok
+INSERT INTO mem.digests (session_id, version, content, covers_turns_to)
+SELECT 's1', any_value(next_version), 'should not appear', max(event_at)
+FROM memory_fold_plan('s1', budget := 450, target := 250)
+HAVING count(*) > 0
+
+query I
+SELECT count(*) FROM mem.digests WHERE session_id = 's1'
+----
+1
+
+# The live window is the unfolded remainder, and memory_context excludes folded turns
+query I
+SELECT content FROM mem.turns WHERE session_id = 's1' AND NOT folded ORDER BY event_at
+----
+turn four
+turn five
+
+query I
+SELECT count(*) FROM memory_context('s1') WHERE tier = 'turn'
+----
+2
+
+# A second fold produces version 2, prepending the previous digest content
+statement ok
+INSERT INTO mem.turns (session_id, role, content, token_estimate, event_at) VALUES
+  ('s1', 'assistant', 'turn six', 100, TIMESTAMP '2026-01-01 10:05:00')
+
+statement ok
+BEGIN TRANSACTION
+
+statement ok
+INSERT INTO mem.digests (session_id, version, content, covers_turns_to)
+SELECT 's1', any_value(next_version),
+    coalesce((SELECT content || e'\n' FROM mem.digests WHERE session_id = 's1' ORDER BY version DESC LIMIT 1), '')
+    || string_agg(role || ': ' || content, e'\n' ORDER BY event_at),
+    max(event_at)
+FROM memory_fold_plan('s1', budget := 250, target := 150)
+HAVING count(*) > 0
+
+statement ok
+UPDATE mem.turns SET folded = true
+WHERE id IN (SELECT id FROM memory_fold_plan('s1', budget := 250, target := 150))
+
+statement ok
+COMMIT
+
+query II
+SELECT version, covers_turns_to FROM mem.digests WHERE session_id = 's1' ORDER BY version
+----
+1	2026-01-01 10:02:00
+2	2026-01-01 10:04:00
+
+# memory_context serves only the latest digest version
+query I
+SELECT count(*) FROM memory_context('s1') WHERE tier = 'digest'
+----
+1
