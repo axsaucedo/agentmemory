@@ -15,13 +15,20 @@ use duckdb::Connection;
 
 /// memory_recall: scoped hybrid recall over mem.facts with weighted linear
 /// fusion (ADR-0001, ADR-0003). Component scores are returned alongside the
-/// total so ranking is explainable. The keyword signal is the documented LIKE
-/// containment fallback in P1; BM25 replaces it in P2 behind the same column.
+/// total so ranking is explainable.
+///
+/// The keyword signal has two flavors behind the same score_keyword column:
+/// BM25 through the fts index when `PRAGMA create_fts_index` has been run on
+/// mem.facts (min-max normalized within the candidate set, falling back
+/// per-row to LIKE containment for rows the index does not cover — i.e. rows
+/// written since the last reindex, or true non-matches), and plain LIKE
+/// containment otherwise. DuckDB macros bind eagerly, so the flavor is chosen
+/// at LOAD time by probing for the fts_mem_facts schema (see register_macros).
 ///
 /// Weights renormalize per row over the signals actually present: a NULL
 /// query_embedding (or dimension mismatch) drops the semantic term, a NULL
 /// query_text drops the keyword term.
-const RECALL: &str = r#"
+const RECALL_TEMPLATE: &str = r#"
 CREATE OR REPLACE MACRO memory_recall(
     query_embedding,
     query_text := NULL,
@@ -37,26 +44,29 @@ CREATE OR REPLACE MACRO memory_recall(
     half_life_days := 30.0,
     include_expired := false
 ) AS TABLE
-WITH scored AS (
-    SELECT
-        f.*,
-        CASE
-            WHEN query_embedding IS NOT NULL AND f.embedding IS NOT NULL
-                 AND len(f.embedding) = len(query_embedding)
-            THEN (list_cosine_similarity(f.embedding, query_embedding) + 1.0) / 2.0
-        END AS score_semantic,
-        CASE
-            WHEN query_text IS NOT NULL
-            THEN CASE WHEN contains(lower(f.content), lower(query_text)) THEN 1.0 ELSE 0.0 END
-        END AS score_keyword,
-        exp(-0.6931471805599453 * greatest(date_diff('second', f.event_at, now()), 0) / 86400.0 / half_life_days) AS score_recency,
-        least(least(greatest(f.importance, 0.0), 1.0) + CASE WHEN f.pinned THEN 0.25 ELSE 0.0 END, 1.0) AS score_importance
+WITH candidates AS (
+    SELECT f.*
     FROM mem.facts f
     WHERE f.namespace = in_namespace
       AND (for_agent IS NULL OR f.agent_id = for_agent)
       AND (for_user IS NULL OR f.user_id = for_user)
       AND (for_session IS NULL OR f.session_id = for_session)
       AND (include_expired OR f.expires_at IS NULL OR f.expires_at > now())
+),
+kw AS (
+__KW_CTE__
+),
+scored AS (
+    SELECT
+        c.*,
+        CASE
+            WHEN query_embedding IS NOT NULL AND c.embedding IS NOT NULL
+                 AND len(c.embedding) = len(query_embedding)
+            THEN (list_cosine_similarity(c.embedding, query_embedding) + 1.0) / 2.0
+        END AS score_semantic,
+        exp(-0.6931471805599453 * greatest(date_diff('second', c.event_at, now()), 0) / 86400.0 / half_life_days) AS score_recency,
+        least(least(greatest(c.importance, 0.0), 1.0) + CASE WHEN c.pinned THEN 0.25 ELSE 0.0 END, 1.0) AS score_importance
+    FROM kw c
 )
 SELECT
     * EXCLUDE (score_semantic, score_keyword, score_recency, score_importance),
@@ -77,6 +87,44 @@ SELECT
 FROM scored
 ORDER BY score DESC, created_at DESC
 LIMIT k;
+"#;
+
+/// LIKE-containment keyword flavor: the always-available fallback.
+const KW_LIKE: &str = r#"
+    SELECT
+        c.*,
+        CASE
+            WHEN query_text IS NOT NULL
+            THEN CASE WHEN contains(lower(c.content), lower(query_text)) THEN 1.0 ELSE 0.0 END
+        END AS score_keyword
+    FROM candidates c
+"#;
+
+/// BM25 keyword flavor: raw match_bm25 min-max normalized over the candidate
+/// set (a lone matched row scores 1.0), degrading per-row to LIKE containment
+/// where BM25 yields NULL — rows absent from a stale index score exactly as
+/// they would in the LIKE flavor, keeping the two modes behaviorally
+/// consistent (ADR-0003).
+const KW_BM25: &str = r#"
+    SELECT
+        c.* EXCLUDE (bm25_raw),
+        CASE
+            WHEN query_text IS NOT NULL
+            THEN coalesce(
+                (c.bm25_raw - min(c.bm25_raw) OVER ())
+                    / nullif(max(c.bm25_raw) OVER () - min(c.bm25_raw) OVER (), 0),
+                CASE WHEN c.bm25_raw IS NOT NULL THEN 1.0 END,
+                CASE WHEN contains(lower(c.content), lower(query_text)) THEN 1.0 ELSE 0.0 END
+            )
+        END AS score_keyword
+    FROM (
+        SELECT
+            c2.*,
+            CASE WHEN query_text IS NOT NULL
+                 THEN fts_mem_facts.match_bm25(c2.id, query_text)
+            END AS bm25_raw
+        FROM candidates c2
+    ) c
 "#;
 
 /// memory_context: the assembled tiered context block for one session — the
@@ -119,7 +167,10 @@ ORDER BY CASE tier WHEN 'digest' THEN 0 WHEN 'fact' THEN 1 ELSE 2 END, ts ASC;
 "#;
 
 /// memory_stats: per-tier observability — row counts, pinned/folded counts,
-/// expired backlog, distinct sessions — plus the store's schema version.
+/// expired backlog, distinct sessions — plus the store's schema version and
+/// fts staleness: facts written after fts_indexed_at are invisible to BM25
+/// (they degrade to the LIKE fallback) until the host reindexes
+/// (examples/hybrid.sql).
 const STATS: &str = r#"
 CREATE OR REPLACE MACRO memory_stats() AS TABLE
 SELECT
@@ -128,15 +179,19 @@ SELECT
     count(*) FILTER (pinned) AS pinned_or_folded,
     count(*) FILTER (expires_at IS NOT NULL AND expires_at <= now()) AS expired,
     count(DISTINCT session_id) AS sessions,
-    (SELECT value FROM mem.meta WHERE key = 'schema_version') AS schema_version
+    (SELECT value FROM mem.meta WHERE key = 'schema_version') AS schema_version,
+    CASE WHEN EXISTS (SELECT 1 FROM mem.meta WHERE key = 'fts_indexed_at')
+         THEN count(*) FILTER (created_at >
+             (SELECT value::TIMESTAMP FROM mem.meta WHERE key = 'fts_indexed_at'))
+    END AS fts_stale_rows
 FROM mem.facts
 UNION ALL
 SELECT 'turns', count(*), count(*) FILTER (folded), NULL, count(DISTINCT session_id),
-    (SELECT value FROM mem.meta WHERE key = 'schema_version')
+    (SELECT value FROM mem.meta WHERE key = 'schema_version'), NULL
 FROM mem.turns
 UNION ALL
 SELECT 'digests', count(*), NULL, NULL, count(DISTINCT session_id),
-    (SELECT value FROM mem.meta WHERE key = 'schema_version')
+    (SELECT value FROM mem.meta WHERE key = 'schema_version'), NULL
 FROM mem.digests;
 "#;
 
@@ -202,10 +257,35 @@ GROUP BY session_id
 HAVING unfolded_tokens > budget_tokens;
 "#;
 
+/// True when a host has run `PRAGMA create_fts_index('mem.facts', ...)` — the
+/// fts extension materializes the index as the fts_mem_facts schema, which
+/// persists in the database file across reopens.
+fn fts_index_present(con: &Connection) -> bool {
+    con.query_row(
+        "SELECT count(*) FROM duckdb_schemas() WHERE schema_name = 'fts_mem_facts'",
+        [],
+        |row| row.get::<_, i64>(0),
+    )
+    .map(|n| n > 0)
+    .unwrap_or(false)
+}
+
 /// Register all read macros. Order matters: memory_context binds against
 /// memory_recall at creation time.
+///
+/// memory_recall is registered in its BM25 flavor when the fts index exists
+/// (binding it autoloads fts); if the index is absent — or fts cannot be
+/// loaded in this environment — the LIKE flavor is registered instead, so
+/// LOAD never fails on account of the soft dependency. An index created
+/// mid-session upgrades the macro on the next open (examples/hybrid.sql).
 pub fn register_macros(con: &Connection) -> duckdb::Result<()> {
-    con.execute_batch(RECALL)?;
+    let bm25_registered = fts_index_present(con)
+        && con
+            .execute_batch(&RECALL_TEMPLATE.replace("__KW_CTE__", KW_BM25))
+            .is_ok();
+    if !bm25_registered {
+        con.execute_batch(&RECALL_TEMPLATE.replace("__KW_CTE__", KW_LIKE))?;
+    }
     con.execute_batch(CONTEXT)?;
     con.execute_batch(STATS)?;
     con.execute_batch(EXPIRED)?;
