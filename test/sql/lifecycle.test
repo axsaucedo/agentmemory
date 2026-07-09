@@ -1,0 +1,85 @@
+# name: test/sql/lifecycle.test
+# description: lifecycle operations as plain DML — touch, purge, scoped erase
+# group: [agentmemory]
+
+require agentmemory
+
+statement ok
+INSERT INTO mem.facts (content, embedding, user_id, session_id) VALUES
+  ('User prefers dark mode', [1.0, 0.0, 0.0]::FLOAT[], 'u1', 's1'),
+  ('User lives in Berlin',   [0.0, 1.0, 0.0]::FLOAT[], 'u1', 's1'),
+  ('Other user fact',        [1.0, 0.0, 0.0]::FLOAT[], 'u2', 's2')
+
+statement ok
+INSERT INTO mem.turns (session_id, role, content, user_id) VALUES
+  ('s1', 'user', 'hello', 'u1'),
+  ('s1', 'assistant', 'hi', 'u1'),
+  ('s2', 'user', 'unrelated', 'u2')
+
+statement ok
+INSERT INTO mem.digests (session_id, version, content) VALUES ('s1', 1, 'digest of s1'), ('s2', 1, 'digest of s2')
+
+# Touch: record accesses on recalled facts
+statement ok
+UPDATE mem.facts SET access_count = access_count + 1, last_accessed_at = now()
+WHERE id IN (SELECT id FROM memory_recall([1.0, 0.0, 0.0]::FLOAT[], for_user := 'u1', k := 1))
+
+query II
+SELECT access_count, last_accessed_at IS NOT NULL FROM mem.facts WHERE content = 'User prefers dark mode'
+----
+1	true
+
+# Purge: memory_expired previews, DELETE removes, pins are respected
+statement ok
+INSERT INTO mem.facts (content, expires_at) VALUES ('ephemeral', now() - INTERVAL 1 MINUTE)
+
+statement ok
+INSERT INTO mem.facts (content, expires_at, pinned) VALUES ('pinned-ephemeral', now() - INTERVAL 1 MINUTE, true)
+
+query I
+SELECT content FROM memory_expired()
+----
+ephemeral
+
+query I
+DELETE FROM mem.facts WHERE expires_at IS NOT NULL AND expires_at <= now() AND NOT pinned
+----
+1
+
+query I
+SELECT count(*) FROM mem.facts WHERE content = 'pinned-ephemeral'
+----
+1
+
+# Erase: hard cross-tier deletion for one user, in one transaction
+statement ok
+BEGIN TRANSACTION
+
+query I
+DELETE FROM mem.digests WHERE session_id IN (
+    SELECT session_id FROM mem.turns WHERE user_id = 'u1'
+    UNION SELECT session_id FROM mem.facts WHERE user_id = 'u1' AND session_id IS NOT NULL)
+----
+1
+
+query I
+DELETE FROM mem.facts WHERE user_id = 'u1'
+----
+2
+
+query I
+DELETE FROM mem.turns WHERE user_id = 'u1'
+----
+2
+
+statement ok
+COMMIT
+
+# Other scopes are untouched
+query III
+SELECT
+    (SELECT count(*) FROM mem.facts WHERE user_id = 'u2'),
+    (SELECT count(*) FROM mem.turns WHERE user_id = 'u2'),
+    (SELECT count(*) FROM mem.digests WHERE session_id = 's2')
+----
+1	1	1

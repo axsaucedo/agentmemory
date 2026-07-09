@@ -1,0 +1,80 @@
+# name: test/sql/recall.test
+# description: memory_recall scoping, weighted fusion, component scores
+# group: [agentmemory]
+
+require agentmemory
+
+statement ok
+INSERT INTO mem.facts (content, embedding, user_id, agent_id, importance, event_at) VALUES
+  ('User prefers dark mode', [1.0, 0.0, 0.0]::FLOAT[], 'u1', 'a1', 0.9, now() - INTERVAL 1 DAY),
+  ('User lives in Berlin',   [0.0, 1.0, 0.0]::FLOAT[], 'u1', 'a1', 0.5, now() - INTERVAL 10 DAY),
+  ('User dislikes popups',   [0.9, 0.1, 0.0]::FLOAT[], 'u1', 'a2', 0.5, now() - INTERVAL 100 DAY),
+  ('Other user fact',        [1.0, 0.0, 0.0]::FLOAT[], 'u2', 'a1', 0.5, now())
+
+# Semantic ordering: closest embedding wins
+query I
+SELECT content FROM memory_recall([1.0, 0.0, 0.0]::FLOAT[], for_user := 'u1', k := 1)
+----
+User prefers dark mode
+
+# Scope filters compose (user AND agent)
+query I
+SELECT count(*) FROM memory_recall([1.0, 0.0, 0.0]::FLOAT[], for_user := 'u1', for_agent := 'a1')
+----
+2
+
+# Namespace default excludes nothing here; a different namespace excludes all
+query I
+SELECT count(*) FROM memory_recall([1.0, 0.0, 0.0]::FLOAT[], in_namespace := 'other')
+----
+0
+
+# Component scores are exposed and bounded
+query I
+SELECT count(*) FROM memory_recall([1.0, 0.0, 0.0]::FLOAT[], for_user := 'u1')
+WHERE score_semantic BETWEEN 0 AND 1 AND score_recency BETWEEN 0 AND 1
+  AND score_importance BETWEEN 0 AND 1 AND score BETWEEN 0 AND 1
+----
+3
+
+# NULL embedding renormalizes over recency+importance (no semantic term)
+query II
+SELECT content, score_semantic IS NULL FROM memory_recall(NULL, for_user := 'u1', k := 1)
+----
+User prefers dark mode	true
+
+# Keyword containment stub (P1: LIKE fallback; BM25 lands in P2)
+query IR
+SELECT content, score_keyword FROM memory_recall(NULL, query_text := 'berlin', for_user := 'u1', k := 1)
+----
+User lives in Berlin	1
+
+# Dimension mismatch degrades gracefully to a NULL semantic component
+query I
+SELECT count(*) FROM memory_recall([1.0, 0.0]::FLOAT[], for_user := 'u1')
+WHERE score_semantic IS NOT NULL
+----
+0
+
+# Expired facts are hidden by default and included on request
+statement ok
+INSERT INTO mem.facts (content, user_id, expires_at) VALUES ('stale', 'u1', now() - INTERVAL 1 MINUTE)
+
+query I
+SELECT count(*) FROM memory_recall(NULL, for_user := 'u1')
+----
+3
+
+query I
+SELECT count(*) FROM memory_recall(NULL, for_user := 'u1', include_expired := true)
+----
+4
+
+# Pinned facts get an importance bonus, still capped at 1.0
+statement ok
+INSERT INTO mem.facts (content, user_id, importance, pinned) VALUES ('pinned rule', 'u3', 0.9, true)
+
+query R
+SELECT score_importance FROM memory_recall(NULL, for_user := 'u3', k := 1)
+----
+1

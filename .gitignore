@@ -20,4 +20,3 @@ __pycache__/
 *.db.wal
 *.duckdb
 *.duckdb.wal
-!test/**/*.db

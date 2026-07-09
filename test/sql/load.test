@@ -1,0 +1,34 @@
+# name: test/sql/load.test
+# description: LOAD creates the mem schema idempotently and versions it
+# group: [agentmemory]
+
+require agentmemory
+
+query I
+SELECT list_sort(list(table_name)) FROM information_schema.tables WHERE table_schema = 'mem'
+----
+[digests, facts, meta, turns]
+
+query I
+SELECT value FROM mem.meta WHERE key = 'schema_version'
+----
+1
+
+# Loading again is a no-op (schema and data survive)
+statement ok
+INSERT INTO mem.facts (content) VALUES ('survives re-load')
+
+statement ok
+LOAD agentmemory
+
+query I
+SELECT count(*) FROM mem.facts WHERE content = 'survives re-load'
+----
+1
+
+# The macros are registered
+statement ok
+SELECT * FROM memory_stats()
+
+statement ok
+SELECT * FROM memory_expired()
