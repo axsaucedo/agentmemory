@@ -17,6 +17,15 @@ FROM memory_recall([0.1, 0.9, 0.0]::FLOAT[], for_user := 'u1', k := 5);
 SELECT tier, content FROM memory_context('session-1', for_user := 'u1');
 ```
 
+With an embedding endpoint configured (two `mem.meta` keys — see below), text goes in directly:
+
+```sql
+INSERT INTO mem.facts (content, embedding, user_id)
+SELECT 'User prefers short answers', memory_embed('User prefers short answers'), 'u1';
+
+SELECT content, score FROM memory_recall_text('what style does the user like?', for_user := 'u1');
+```
+
 ## Memory model
 
 Three tiers, all ordinary DuckDB tables under the `mem` schema:
@@ -39,13 +48,17 @@ When a session's unfolded turns exceed the token budget (`mem.meta` knobs, defau
 
 With an `fts` index over `mem.facts` (two documented statements, re-run to reindex), `score_keyword` upgrades from LIKE containment to BM25 relevance, min-max normalized — with a per-row LIKE fallback for rows the index doesn't cover yet, and `fts_stale_rows` in `memory_stats()` showing when to reindex. See [`examples/hybrid.sql`](examples/hybrid.sql).
 
+### In-engine embeddings (opt-in)
+
+`memory_embed(text)` calls any OpenAI-compatible `/embeddings` endpoint (OpenAI, Azure, Ollama, LiteLLM, vLLM, TEI), batching each row chunk into one request; `memory_recall_text` / `memory_context_text` embed the query and delegate to the vector entry points — behaviorally identical by construction. Configuration is plain `mem.meta` keys (`embed_endpoint`, `embed_model`, `embed_timeout_ms`), with the API key resolved from an environment variable named by `embed_api_key_env` — the key never enters SQL or the database file. Unconfigured or unreachable, the call fails with a clear error and the vector paths keep working: the engine never requires a network. See [`examples/embed.sql`](examples/embed.sql).
+
 ### Scaling vector recall
 
 Default vector recall is an exact scan — transactional and correct under any filter, ~50ms at 10k facts / ~300ms at 100k (osx_arm64, 384-dim). Past that, [`examples/hnsw.sql`](examples/hnsw.sql) documents the opt-in `vss` HNSW projection recipe.
 
 ## Status
 
-Phase 1 (core store: schema, recall, context assembly, lifecycle) and Phase 2 (BM25 hybrid recall, consolidation fold loop, HNSW recipe) are complete. Upcoming: in-engine embedding integration (`memory_embed`, text-in recall) and distribution packaging (P3).
+v0.1.0: Phase 1 (core store: schema, recall, context assembly, lifecycle), Phase 2 (BM25 hybrid recall, consolidation fold loop, HNSW recipe) and Phase 3 (in-engine embedding client, text-in recall/context) are complete.
 
 ## Building
 

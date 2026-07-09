@@ -27,11 +27,11 @@ test_debug: test_extension_debug test_python_debug
 test_release: test_extension_release test_python_release
 
 # Plain-Python scenarios sqllogictest cannot express: the in-process reopen
-# regression, the fts/BM25 flavor switch across reopen, and the vss HNSW
-# recipe (the latter two skip gracefully when the extension cannot be
-# installed, e.g. offline).
-test_python_debug: test_python_debug_reopen test_python_debug_fts test_python_debug_hnsw
-test_python_release: test_python_release_reopen test_python_release_fts test_python_release_hnsw
+# regression, the fts/BM25 flavor switch across reopen, the vss HNSW recipe
+# (those two skip gracefully when the extension cannot be installed, e.g.
+# offline), and the embedding client against a stub HTTP server.
+test_python_debug: test_python_debug_reopen test_python_debug_fts test_python_debug_hnsw test_python_debug_embed
+test_python_release: test_python_release_reopen test_python_release_fts test_python_release_hnsw test_python_release_embed
 
 test_python_debug_%:
 	$(PYTHON_VENV_BIN) test/$*_test.py build/debug/$(EXTENSION_NAME).duckdb_extension

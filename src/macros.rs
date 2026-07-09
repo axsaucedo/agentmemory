@@ -257,6 +257,88 @@ GROUP BY session_id
 HAVING unfolded_tokens > budget_tokens;
 "#;
 
+/// memory_embed: text in, FLOAT[] out (ADR-0004 Layer 1). A thin macro over
+/// the memory_embed_http scalar (src/embed.rs) that supplies configuration
+/// from mem.meta: embed_endpoint (required — a missing key raises a clear
+/// error), embed_model, embed_timeout_ms (default 5000), and embed_api_key_env
+/// (the *name* of the environment variable holding the API key — the key
+/// itself never enters SQL or tables; see examples/embed.sql).
+///
+/// The CASE guard keeps NULL-in/NULL-out per row without ever invoking the
+/// scalar — and, more importantly, keeps the coalesced configuration
+/// arguments from masking an unconfigured endpoint as a silent NULL.
+const EMBED: &str = r#"
+CREATE OR REPLACE MACRO memory_embed(query_text) AS
+CASE WHEN query_text IS NULL THEN NULL ELSE
+    memory_embed_http(
+        query_text,
+        coalesce(
+            (SELECT value FROM mem.meta WHERE key = 'embed_endpoint'),
+            error('memory_embed: no embed_endpoint configured in mem.meta — see examples/embed.sql')
+        ),
+        coalesce((SELECT value FROM mem.meta WHERE key = 'embed_model'), ''),
+        coalesce((SELECT value::BIGINT FROM mem.meta WHERE key = 'embed_timeout_ms'), 5000),
+        coalesce((SELECT value FROM mem.meta WHERE key = 'embed_api_key_env'), '')
+    )
+END;
+"#;
+
+/// memory_recall_text: the text-in convenience — embeds the query, then
+/// delegates to memory_recall with both the vector and the text, so hybrid
+/// fusion sees every signal. Behaviorally identical to calling memory_recall
+/// with memory_embed's vector yourself (the ADR-0004 test invariant), and it
+/// inherits whichever keyword flavor memory_recall was registered with.
+const RECALL_TEXT: &str = r#"
+CREATE OR REPLACE MACRO memory_recall_text(
+    query_text,
+    k := 10,
+    in_namespace := 'default',
+    for_agent := NULL,
+    for_user := NULL,
+    for_session := NULL,
+    w_semantic := 0.55,
+    w_keyword := 0.20,
+    w_recency := 0.15,
+    w_importance := 0.10,
+    half_life_days := 30.0,
+    include_expired := false
+) AS TABLE
+SELECT * FROM memory_recall(
+    memory_embed(query_text),
+    query_text := query_text,
+    k := k,
+    in_namespace := in_namespace,
+    for_agent := for_agent,
+    for_user := for_user,
+    for_session := for_session,
+    w_semantic := w_semantic,
+    w_keyword := w_keyword,
+    w_recency := w_recency,
+    w_importance := w_importance,
+    half_life_days := half_life_days,
+    include_expired := include_expired
+);
+"#;
+
+/// memory_context_text: memory_context with the fact tier recalled by text.
+const CONTEXT_TEXT: &str = r#"
+CREATE OR REPLACE MACRO memory_context_text(
+    for_session,
+    query_text,
+    k := 5,
+    in_namespace := 'default',
+    for_user := NULL
+) AS TABLE
+SELECT * FROM memory_context(
+    for_session,
+    k := k,
+    in_namespace := in_namespace,
+    for_user := for_user,
+    query_embedding := memory_embed(query_text),
+    query_text := query_text
+);
+"#;
+
 /// True when a host has run `PRAGMA create_fts_index('mem.facts', ...)` — the
 /// fts extension materializes the index as the fts_mem_facts schema, which
 /// persists in the database file across reopens.
@@ -291,5 +373,10 @@ pub fn register_macros(con: &Connection) -> duckdb::Result<()> {
     con.execute_batch(EXPIRED)?;
     con.execute_batch(FOLD_PLAN)?;
     con.execute_batch(FOLD_NEEDED)?;
+    // Text conveniences bind against the memory_embed_http scalar (registered
+    // before any macro) and the recall/context macros above, in that order.
+    con.execute_batch(EMBED)?;
+    con.execute_batch(RECALL_TEXT)?;
+    con.execute_batch(CONTEXT_TEXT)?;
     Ok(())
 }
