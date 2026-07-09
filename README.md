@@ -27,13 +27,25 @@ Three tiers, all ordinary DuckDB tables under the `mem` schema:
 | Medium-term | `mem.digests` | Rolling, versioned per-session summaries |
 | Long-term | `mem.facts` | Atomic facts with embeddings, scoping envelope (namespace/agent/user/session), importance, pinning and TTL |
 
-`memory_recall` fuses four signals — semantic similarity, keyword match, recency decay and importance — with per-row weight renormalization, returning every component score alongside the total. `memory_stats()` and `memory_expired()` provide observability.
+`memory_recall` fuses four signals — semantic similarity, keyword relevance, recency decay and importance — with per-row weight renormalization, returning every component score alongside the total. `memory_stats()`, `memory_expired()` and `memory_fold_needed()` provide observability.
 
 Because memory is just tables, every mutation — storing, touching, purging, hard erasure (e.g. GDPR) — is plain DML inside your own transactions. See [`examples/demo.sql`](examples/demo.sql) and [`examples/lifecycle.sql`](examples/lifecycle.sql).
 
+### Consolidation: the fold loop
+
+When a session's unfolded turns exceed the token budget (`mem.meta` knobs, defaults 8000/4000), `memory_fold_plan(session)` returns the oldest turns to fold so the kept window fits the target, plus the next digest version; the host applies it with one documented transaction — using the verbatim fallback content or its own LLM summary of the same rows. See [`examples/fold.sql`](examples/fold.sql).
+
+### Hybrid keyword recall
+
+With an `fts` index over `mem.facts` (two documented statements, re-run to reindex), `score_keyword` upgrades from LIKE containment to BM25 relevance, min-max normalized — with a per-row LIKE fallback for rows the index doesn't cover yet, and `fts_stale_rows` in `memory_stats()` showing when to reindex. See [`examples/hybrid.sql`](examples/hybrid.sql).
+
+### Scaling vector recall
+
+Default vector recall is an exact scan — transactional and correct under any filter, ~50ms at 10k facts / ~300ms at 100k (osx_arm64, 384-dim). Past that, [`examples/hnsw.sql`](examples/hnsw.sql) documents the opt-in `vss` HNSW projection recipe.
+
 ## Status
 
-Phase 1 (core store: schema, recall, context assembly, lifecycle) is complete. Upcoming: BM25 keyword retrieval and HNSW vector indexing (P2), in-engine embedding integration and distribution packaging (P3).
+Phase 1 (core store: schema, recall, context assembly, lifecycle) and Phase 2 (BM25 hybrid recall, consolidation fold loop, HNSW recipe) are complete. Upcoming: in-engine embedding integration (`memory_embed`, text-in recall) and distribution packaging (P3).
 
 ## Building
 

@@ -90,6 +90,16 @@ pub fn ensure_schema(con: &Connection) -> Result<bool, Box<dyn std::error::Error
         [SCHEMA_VERSION.to_string()],
     )?;
 
+    // Engine defaults, recorded at creation (ADR-0003) and overridable by the
+    // host with plain UPDATEs on mem.meta. Read by memory_fold_plan and
+    // memory_fold_needed when no explicit budget/target is passed.
+    con.execute_batch(
+        "INSERT INTO mem.meta (key, value) VALUES
+             ('budget_tokens', '8000'),
+             ('fold_target_tokens', '4000')
+         ON CONFLICT DO NOTHING;",
+    )?;
+
     let stored: i64 = con.query_row(
         "SELECT value::BIGINT FROM mem.meta WHERE key = 'schema_version'",
         [],
