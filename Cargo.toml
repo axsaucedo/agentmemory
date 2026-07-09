@@ -14,5 +14,7 @@ lto = true
 strip = true
 
 [dependencies]
-duckdb = { version = "=1.10504.0", features = ["loadable-extension"] }
+duckdb = { version = "=1.10504.0", features = ["loadable-extension", "vscalar"] }
 libduckdb-sys = "=1.10504.0"
+ureq = { version = "2.12", features = ["json"] }
+serde_json = "1"
