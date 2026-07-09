@@ -1,0 +1,38 @@
+# Draft descriptor for the duckdb/community-extensions registry.
+#
+# NOT yet submitted (ADR-0005: community submission happens once the surface
+# has settled post-v0.1.0). To submit: PR this file to
+# https://github.com/duckdb/community-extensions as
+# extensions/agentmemory/description.yml — the registry builds from the
+# ref below, so pin it to the release tag being submitted.
+extension:
+  name: agentmemory
+  description: An embedded end-to-end agent memory engine — tiered memory (turns/digests/facts), scoped hybrid recall, consolidation and in-engine embeddings for AI agents
+  version: 0.1.0
+  language: Rust
+  build: cmake
+  license: Apache-2.0
+  excluded_platforms: "wasm_mvp;wasm_eh;wasm_threads;windows_amd64_mingw"
+  maintainers:
+    - axsaucedo
+
+repo:
+  github: axsaucedo/agentmemory
+  ref: v0.1.0
+
+docs:
+  hello_world: |
+    LOAD agentmemory;
+    INSERT INTO mem.facts (content, embedding, user_id)
+    VALUES ('User prefers short answers', [0.1, 0.9, 0.0]::FLOAT[], 'u1');
+    SELECT content, score FROM memory_recall([0.1, 0.9, 0.0]::FLOAT[], for_user := 'u1');
+  extended_description: |
+    `LOAD agentmemory` turns any DuckDB database into a tiered memory store
+    for AI agents: short-term turns, medium-term digests and long-term facts
+    as plain tables under the `mem` schema, with scoped hybrid recall
+    (semantic + BM25/LIKE keyword + recency + importance), prompt-ready
+    context assembly, a consolidation fold loop, and an opt-in
+    OpenAI-compatible embedding client (`memory_embed`,
+    `memory_recall_text`). All writes are ordinary DML in your own
+    transactions. See https://github.com/axsaucedo/agentmemory for the full
+    surface and examples.
