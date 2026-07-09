@@ -1,0 +1,107 @@
+//! LOAD-time idempotent schema creation and versioning (ADR-0002, ADR-0003).
+//!
+//! Loading the extension turns a database into a memory store: the `memory`
+//! schema and its tables are created `IF NOT EXISTS` through the entrypoint
+//! connection. All state is ordinary DuckDB tables, so WAL, checkpointing and
+//! reopen semantics are DuckDB's own.
+
+use duckdb::Connection;
+
+/// Version of the table schemas written by this build of the extension.
+/// Incremented independently of the crate version; forward-only migrations
+/// bring older stores up to date, newer stores fail loudly (ADR-0003).
+pub const SCHEMA_VERSION: i64 = 1;
+
+const DDL: &str = r#"
+CREATE SCHEMA IF NOT EXISTS mem;
+
+CREATE TABLE IF NOT EXISTS mem.meta (
+    key VARCHAR PRIMARY KEY,
+    value VARCHAR NOT NULL
+);
+
+-- Short-term tier: verbatim conversation turns (ADR-0001).
+CREATE TABLE IF NOT EXISTS mem.turns (
+    id UUID PRIMARY KEY DEFAULT uuid(),
+    session_id VARCHAR NOT NULL,
+    namespace VARCHAR NOT NULL DEFAULT 'default',
+    agent_id VARCHAR,
+    user_id VARCHAR,
+    role VARCHAR NOT NULL,
+    content VARCHAR NOT NULL,
+    token_estimate INTEGER,
+    folded BOOLEAN NOT NULL DEFAULT false,
+    event_at TIMESTAMP NOT NULL DEFAULT now(),
+    created_at TIMESTAMP NOT NULL DEFAULT now(),
+    metadata JSON
+);
+
+-- Medium-term tier: rolling per-session digests, versioned monotonically.
+CREATE TABLE IF NOT EXISTS mem.digests (
+    id UUID PRIMARY KEY DEFAULT uuid(),
+    session_id VARCHAR NOT NULL,
+    version INTEGER NOT NULL,
+    content VARCHAR NOT NULL,
+    covers_turns_to TIMESTAMP,
+    created_at TIMESTAMP NOT NULL DEFAULT now(),
+    metadata JSON
+);
+
+-- Long-term tier: atomic facts carrying the full envelope (ADR-0001).
+-- embedding is a variable-length FLOAT[] list so any model dimension coexists
+-- without DDL ceremony (ADR-0003).
+CREATE TABLE IF NOT EXISTS mem.facts (
+    id UUID PRIMARY KEY DEFAULT uuid(),
+    kind VARCHAR NOT NULL DEFAULT 'fact',
+    content VARCHAR NOT NULL,
+    embedding FLOAT[],
+    namespace VARCHAR NOT NULL DEFAULT 'default',
+    agent_id VARCHAR,
+    user_id VARCHAR,
+    session_id VARCHAR,
+    event_at TIMESTAMP NOT NULL DEFAULT now(),
+    created_at TIMESTAMP NOT NULL DEFAULT now(),
+    source VARCHAR,
+    importance FLOAT NOT NULL DEFAULT 0.5,
+    access_count INTEGER NOT NULL DEFAULT 0,
+    last_accessed_at TIMESTAMP,
+    pinned BOOLEAN NOT NULL DEFAULT false,
+    expires_at TIMESTAMP,
+    metadata JSON
+);
+"#;
+
+/// Create the memory schema idempotently and verify the schema version.
+///
+/// Returns `Ok(false)` when the database is read-only (creation skipped
+/// gracefully per ADR-0002 — an existing store remains readable), `Ok(true)`
+/// when the schema exists and is at a supported version.
+pub fn ensure_schema(con: &Connection) -> Result<bool, Box<dyn std::error::Error>> {
+    if let Err(e) = con.execute_batch(DDL) {
+        let msg = e.to_string().to_lowercase();
+        if msg.contains("read-only") || msg.contains("read only") {
+            return Ok(false);
+        }
+        return Err(Box::new(e));
+    }
+
+    con.execute(
+        "INSERT INTO mem.meta (key, value) VALUES ('schema_version', ?) ON CONFLICT DO NOTHING",
+        [SCHEMA_VERSION.to_string()],
+    )?;
+
+    let stored: i64 = con.query_row(
+        "SELECT value::BIGINT FROM mem.meta WHERE key = 'schema_version'",
+        [],
+        |row| row.get(0),
+    )?;
+    if stored > SCHEMA_VERSION {
+        return Err(format!(
+            "memory store schema_version {stored} is newer than this extension supports ({SCHEMA_VERSION}); upgrade the agentmemory extension"
+        )
+        .into());
+    }
+    // stored < SCHEMA_VERSION is where forward-only migrations will apply once
+    // schema version 2 exists; at version 1 there is nothing to migrate.
+    Ok(true)
+}
