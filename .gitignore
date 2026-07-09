@@ -1,0 +1,23 @@
+# Build outputs
+/build/
+/target/
+/configure/
+Cargo.lock
+
+# Scratch space (validation scripts, ad-hoc artifacts) — never committed
+/tmp/
+
+# Session report — posted as PR comment, never committed
+REPORT.md
+
+# OS / editor
+.DS_Store
+__pycache__/
+*.pyc
+
+# Databases
+*.db
+*.db.wal
+*.duckdb
+*.duckdb.wal
+!test/**/*.db
