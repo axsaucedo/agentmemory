@@ -206,18 +206,20 @@ WHERE expires_at IS NOT NULL AND expires_at <= now() AND NOT pinned;
 
 /// memory_fold_plan: the fold *selection* for one session (ADR-0001), pure
 /// read. When the session's unfolded turns exceed the token budget, returns
-/// the oldest turns to fold so that the kept (newest) window fits within the
-/// fold target, along with the next digest version. Applying the fold is
-/// documented DML the host runs in one transaction (examples/fold.sql), so
-/// the digest content can be the verbatim fallback or an LLM summary.
+/// the oldest turns to fold so that the kept (newest) window moves toward the
+/// fold target, bounded to one summarizer-sized chunk, along with the next
+/// digest version. Applying the fold is documented DML the host runs in one
+/// transaction (examples/fold.sql), so each chunk becomes its own digest.
 ///
-/// budget/target default to the mem.meta engine defaults; token counts fall
-/// back to a chars/4 estimate when the host did not supply token_estimate.
+/// budget/target/max_batch default to the mem.meta engine defaults; token
+/// counts fall back to a chars/4 estimate when token_estimate is absent. The
+/// oldest turn is always selected even when it alone exceeds max_batch.
 const FOLD_PLAN: &str = r#"
 CREATE OR REPLACE MACRO memory_fold_plan(
     for_session,
     budget := NULL,
-    target := NULL
+    target := NULL,
+    max_batch := NULL
 ) AS TABLE
 WITH ordered AS (
     SELECT
@@ -229,6 +231,14 @@ WITH ordered AS (
             OVER () AS total_tokens
     FROM mem.short_term_turns t
     WHERE t.session_id = for_session AND NOT t.folded
+), backlog AS (
+    SELECT
+        o.*,
+        row_number() OVER (ORDER BY o.event_at, o.created_at, o.id) AS chunk_row,
+        sum(o.tokens) OVER (ORDER BY o.event_at, o.created_at, o.id) AS chunk_tokens
+    FROM ordered o
+    WHERE o.total_tokens > coalesce(budget, (SELECT value::BIGINT FROM mem.meta WHERE key = 'budget_tokens'))
+      AND o.kept_tokens > coalesce(target, (SELECT value::BIGINT FROM mem.meta WHERE key = 'fold_target_tokens'))
 )
 SELECT
     o.id,
@@ -237,9 +247,9 @@ SELECT
     o.tokens,
     o.event_at,
     (SELECT coalesce(max(version), 0) + 1 FROM mem.medium_term_summaries WHERE session_id = for_session) AS next_version
-FROM ordered o
-WHERE o.total_tokens > coalesce(budget, (SELECT value::BIGINT FROM mem.meta WHERE key = 'budget_tokens'))
-  AND o.kept_tokens > coalesce(target, (SELECT value::BIGINT FROM mem.meta WHERE key = 'fold_target_tokens'))
+FROM backlog o
+WHERE o.chunk_tokens <= coalesce(max_batch, (SELECT value::BIGINT FROM mem.meta WHERE key = 'fold_chunk_tokens'))
+   OR o.chunk_row = 1
 ORDER BY o.event_at ASC, o.created_at ASC, o.id;
 "#;
 
@@ -255,6 +265,32 @@ FROM mem.short_term_turns
 WHERE NOT folded
 GROUP BY session_id
 HAVING unfolded_tokens > budget_tokens;
+"#;
+
+/// memory_window: one-row session window observability, including sessions
+/// with no turns. Unlike memory_fold_needed it has no threshold filter.
+const WINDOW: &str = r#"
+CREATE OR REPLACE MACRO memory_window(for_session) AS TABLE
+WITH turn_window AS (
+    SELECT
+        count(*) AS unfolded_turns,
+        coalesce(sum(coalesce(token_estimate, cast(ceil(length(content) / 4.0) AS BIGINT))), 0) AS unfolded_tokens
+    FROM mem.short_term_turns
+    WHERE session_id = for_session AND NOT folded
+), settings AS (
+    SELECT
+        (SELECT value::BIGINT FROM mem.meta WHERE key = 'budget_tokens') AS budget,
+        (SELECT value::BIGINT FROM mem.meta WHERE key = 'fold_target_tokens') AS fold_target
+)
+SELECT
+    w.unfolded_turns,
+    w.unfolded_tokens,
+    s.budget,
+    s.fold_target,
+    coalesce(w.unfolded_tokens * 100.0 / nullif(s.budget, 0), 0.0) AS pct_used,
+    greatest(w.unfolded_tokens - s.fold_target, 0) AS tokens_over_target,
+    coalesce((SELECT max(version) FROM mem.medium_term_summaries WHERE session_id = for_session), 0) AS digest_version
+FROM turn_window w, settings s;
 "#;
 
 /// memory_embed: text in, FLOAT[] out (ADR-0004 Layer 1). A thin macro over
@@ -373,6 +409,7 @@ pub fn register_macros(con: &Connection) -> duckdb::Result<()> {
     con.execute_batch(EXPIRED)?;
     con.execute_batch(FOLD_PLAN)?;
     con.execute_batch(FOLD_NEEDED)?;
+    con.execute_batch(WINDOW)?;
     // Text conveniences bind against the memory_embed_http scalar (registered
     // before any macro) and the recall/context macros above, in that order.
     con.execute_batch(EMBED)?;

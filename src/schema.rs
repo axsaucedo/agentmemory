@@ -92,11 +92,12 @@ pub fn ensure_schema(con: &Connection) -> Result<bool, Box<dyn std::error::Error
 
     // Engine defaults, recorded at creation (ADR-0003) and overridable by the
     // host with plain UPDATEs on mem.meta. Read by memory_fold_plan and
-    // memory_fold_needed when no explicit budget/target is passed.
+    // memory_fold_needed when no explicit budget/target/chunk is passed.
     con.execute_batch(
         "INSERT INTO mem.meta (key, value) VALUES
              ('budget_tokens', '8000'),
-             ('fold_target_tokens', '4000')
+             ('fold_target_tokens', '4000'),
+             ('fold_chunk_tokens', '2000')
          ON CONFLICT DO NOTHING;",
     )?;
 
