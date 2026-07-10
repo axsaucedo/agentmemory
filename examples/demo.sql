@@ -1,18 +1,19 @@
 -- agent_memory end-to-end demo: store, recall, assemble context.
+-- Continue with examples/lifecycle.sql, then examples/fold.sql.
 -- Run with a DuckDB >= 1.5.4 client:
 --   duckdb -unsigned demo.db < examples/demo.sql   (adjust LOAD path as needed)
 
 LOAD agent_memory;
 
 ------------------------------------------------------------------------------
--- 1. Record a conversation: turns are the short-term tier.
+-- 1. Record a conversation as short-term turns.
 ------------------------------------------------------------------------------
 INSERT INTO mem.short_term_turns (session_id, role, content, user_id) VALUES
     ('s1', 'user',      'hi! call me Alex, and please keep answers short', 'u1'),
     ('s1', 'assistant', 'Noted, Alex — short answers it is.',              'u1');
 
 ------------------------------------------------------------------------------
--- 2. Store extracted facts: the long-term tier. Literal vectors keep this
+-- 2. Store extracted long-term facts. Literal vectors keep this
 --    demo self-contained; memory_embed() is available for configured hosts.
 ------------------------------------------------------------------------------
 INSERT INTO mem.long_term_facts (content, embedding, user_id, importance, pinned) VALUES
@@ -20,7 +21,7 @@ INSERT INTO mem.long_term_facts (content, embedding, user_id, importance, pinned
     ('User prefers short answers',    [0.1, 0.9, 0.0]::FLOAT[], 'u1', 0.7, false),
     ('User asked about DuckDB today', [0.5, 0.5, 0.1]::FLOAT[], 'u1', 0.3, false);
 
--- A rolling session digest: the medium-term tier.
+-- A rolling session summary: the medium-term tier.
 INSERT INTO mem.medium_term_summaries (session_id, version, content) VALUES
     ('s1', 1, 'Alex introduced themselves and asked for short answers.');
 

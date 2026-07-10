@@ -1,4 +1,5 @@
 -- Hybrid recall: upgrading the keyword signal from LIKE containment to BM25.
+-- For vector acceleration at larger scale, continue with examples/hnsw.sql.
 --
 -- The fts extension is a soft dependency. Without it, memory_recall's
 -- score_keyword is LIKE containment (present/absent). With an fts index over
@@ -35,5 +36,5 @@ ON CONFLICT DO UPDATE SET value = excluded.value;
 SELECT content, round(score_keyword, 3) AS keyword
 FROM memory_recall(NULL, query_text := 'quick brown fox', k := 5);
 
--- Staleness observability: fts_stale_rows on the facts tier.
+-- Staleness observability: fts_stale_rows on the long-term facts tier.
 SELECT tier, total_rows, fts_stale_rows FROM memory_stats() WHERE tier = 'facts';

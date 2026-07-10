@@ -7,7 +7,7 @@
 # ref below, so pin it to the release tag being submitted.
 extension:
   name: agent_memory
-  description: An embedded end-to-end agent memory engine — tiered memory (turns/digests/facts), scoped hybrid recall, consolidation and in-engine embeddings for AI agents
+  description: The agent's embedded state file — short-term turns, medium-term summaries, long-term facts, todos, plans, working set, scoped recall and in-engine extraction/embeddings
   version: 0.1.0
   language: Rust
   build: cmake
@@ -27,12 +27,11 @@ docs:
     VALUES ('User prefers short answers', [0.1, 0.9, 0.0]::FLOAT[], 'u1');
     SELECT content, score FROM memory_recall([0.1, 0.9, 0.0]::FLOAT[], for_user := 'u1');
   extended_description: |
-    `LOAD agent_memory` turns any DuckDB database into a tiered memory store
-    for AI agents: short-term turns, medium-term digests and long-term facts
-    as plain tables under the `mem` schema, with scoped hybrid recall
-    (semantic + BM25/LIKE keyword + recency + importance), prompt-ready
-    context assembly, a consolidation fold loop, and an opt-in
-    OpenAI-compatible embedding client (`memory_embed`,
-    `memory_recall_text`). All writes are ordinary DML in your own
-    transactions. See https://github.com/axsaucedo/agentmemory for the full
-    surface and examples.
+    `LOAD agent_memory` turns any DuckDB database into the agent's state file:
+    short-term turns, medium-term summaries, long-term facts, todos, plans and
+    working-set entities as plain tables under `mem`. It includes scoped hybrid
+    recall (semantic + BM25/LIKE keyword + recency + importance), prompt-ready
+    context, a chunked fold loop, reconciliation/audit planning, and opt-in
+    OpenAI-compatible extraction and embedding clients. All writes are ordinary
+    DML in your own transactions. See https://github.com/axsaucedo/agentmemory
+    for the full surface and examples.
