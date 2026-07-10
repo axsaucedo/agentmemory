@@ -1,8 +1,8 @@
--- agentmemory end-to-end demo: store, recall, assemble context.
+-- agent_memory end-to-end demo: store, recall, assemble context.
 -- Run with a DuckDB >= 1.5.4 client:
 --   duckdb -unsigned demo.db < examples/demo.sql   (adjust LOAD path as needed)
 
-LOAD agentmemory;
+LOAD agent_memory;
 
 ------------------------------------------------------------------------------
 -- 1. Record a conversation: turns are the short-term tier.

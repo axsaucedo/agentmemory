@@ -1,10 +1,10 @@
--- agentmemory lifecycle operations.
+-- agent_memory lifecycle operations.
 --
 -- All memory state lives in ordinary tables under the `mem` schema, so every
 -- lifecycle operation is plain DML: it runs inside your own transaction, and
 -- there is nothing to unlearn. These are the canonical statements.
 
-LOAD agentmemory;
+LOAD agent_memory;
 
 ------------------------------------------------------------------------------
 -- Touch: record an access on recalled facts (feeds importance/consolidation).

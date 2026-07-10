@@ -1,6 +1,6 @@
-//! agentmemory — an embedded end-to-end agent memory engine for DuckDB.
+//! agent_memory — an embedded end-to-end agent memory engine for DuckDB.
 //!
-//! `LOAD agentmemory` turns a database into a memory store: the `mem` schema
+//! `LOAD agent_memory` turns a database into a memory store: the `mem` schema
 //! is created idempotently and the memory macros (`memory_recall`,
 //! `memory_context`, `memory_stats`, `memory_expired`) are registered.
 //! All writes — including lifecycle operations such as erasure, purging and

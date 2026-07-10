@@ -2,7 +2,7 @@
 
 PROJ_DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 
-EXTENSION_NAME=agentmemory
+EXTENSION_NAME=agent_memory
 
 # Unstable API required by duckdb-rs
 USE_UNSTABLE_C_API=1

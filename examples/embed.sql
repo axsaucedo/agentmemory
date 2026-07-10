@@ -10,7 +10,7 @@
 -- clear error and everything else (vectors in, plain DML, recall) works
 -- untouched: the engine never *requires* a network.
 
-LOAD agentmemory;
+LOAD agent_memory;
 
 ------------------------------------------------------------------------------
 -- Configure: three mem.meta keys, plus one naming the API-key env var.

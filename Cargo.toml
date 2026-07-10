@@ -1,5 +1,5 @@
 [package]
-name = "agentmemory"
+name = "agent_memory"
 version = "0.1.0"
 edition = "2021"
 description = "DuckDB extension: an embedded end-to-end agent memory engine"
