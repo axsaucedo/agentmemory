@@ -27,7 +27,7 @@ ON CONFLICT DO UPDATE SET value = excluded.value;
 -- Write with in-engine embeddings. Rows in a batch are embedded in ONE
 -- HTTP request; a NULL text yields a NULL embedding without a call.
 ------------------------------------------------------------------------------
-INSERT INTO mem.facts (content, embedding, user_id, importance)
+INSERT INTO mem.long_term_facts (content, embedding, user_id, importance)
 SELECT content, memory_embed(content), 'u1', 0.6
 FROM (VALUES
     ('User prefers short answers'),

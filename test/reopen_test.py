@@ -26,7 +26,7 @@ def main():
         con = duckdb.connect(db, config=CONFIG)
         con.execute(f"LOAD '{EXT}'")
         con.execute(
-            "INSERT INTO mem.facts (content, embedding) VALUES ('survives reopen', [0.5, 0.5, 0.0]::FLOAT[])"
+            "INSERT INTO mem.long_term_facts (content, embedding) VALUES ('survives reopen', [0.5, 0.5, 0.0]::FLOAT[])"
         )
         con.close()
 
@@ -36,7 +36,7 @@ def main():
         con.execute(f"LOAD '{EXT}'")
         rows = con.execute("SELECT content FROM memory_recall([0.5, 0.5, 0.0]::FLOAT[], k := 1)").fetchall()
         assert rows == [("survives reopen",)], rows
-        assert con.execute("SELECT value FROM mem.meta WHERE key='schema_version'").fetchone()[0] == "1"
+        assert con.execute("SELECT value FROM mem.meta WHERE key='schema_version'").fetchone()[0] == "2"
         con.close()
     print("reopen test: OK")
 

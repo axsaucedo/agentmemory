@@ -1,7 +1,7 @@
 """BM25 hybrid recall test (fts soft dependency).
 
 Exercises the flavor switch that sqllogictests cannot: memory_recall is
-registered in its BM25 flavor when LOAD finds an fts index over mem.facts
+registered in its BM25 flavor when LOAD finds an fts index over mem.long_term_facts
 (examples/hybrid.sql), and rows written after the reindex — invisible to the
 stale index — degrade per-row to the LIKE fallback.
 
@@ -32,7 +32,7 @@ def main():
             print(f"fts test: SKIP (cannot install fts: {e})")
             return
         con.execute(
-            """INSERT INTO mem.facts (content, user_id) VALUES
+            """INSERT INTO mem.long_term_facts (content, user_id) VALUES
                ('fox fox fox fox fox',                     'u1'),
                ('fox fox and a dog',                       'u1'),
                ('a single fox sleeps here quietly today',  'u1'),
@@ -41,16 +41,16 @@ def main():
 
         # Reindex exactly as documented in examples/hybrid.sql.
         con.execute("LOAD fts")
-        con.execute("PRAGMA create_fts_index('mem.facts', 'id', 'content', overwrite = 1)")
+        con.execute("PRAGMA create_fts_index('mem.long_term_facts', 'id', 'content', overwrite = 1)")
         con.execute(
             "INSERT INTO mem.meta (key, value) VALUES ('fts_indexed_at', now()::VARCHAR)"
             " ON CONFLICT DO UPDATE SET value = excluded.value"
         )
         # A row the index does not cover: must fall back to LIKE per-row.
-        con.execute("INSERT INTO mem.facts (content, user_id) VALUES ('brand new fox row', 'u1')")
+        con.execute("INSERT INTO mem.long_term_facts (content, user_id) VALUES ('brand new fox row', 'u1')")
         con.close()
 
-        # Reopen: LOAD now finds fts_mem_facts and registers the BM25 flavor.
+        # Reopen: LOAD now finds fts_mem_long_term_facts and registers the BM25 flavor.
         con = duckdb.connect(db, config=CONFIG)
         con.execute(f"LOAD '{EXT}'")
 

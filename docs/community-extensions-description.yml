@@ -23,7 +23,7 @@ repo:
 docs:
   hello_world: |
     LOAD agentmemory;
-    INSERT INTO mem.facts (content, embedding, user_id)
+    INSERT INTO mem.long_term_facts (content, embedding, user_id)
     VALUES ('User prefers short answers', [0.1, 0.9, 0.0]::FLOAT[], 'u1');
     SELECT content, score FROM memory_recall([0.1, 0.9, 0.0]::FLOAT[], for_user := 'u1');
   extended_description: |

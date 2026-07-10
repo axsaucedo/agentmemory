@@ -2,7 +2,7 @@
 --
 -- The fts extension is a soft dependency. Without it, memory_recall's
 -- score_keyword is LIKE containment (present/absent). With an fts index over
--- mem.facts, the same column carries BM25 relevance, min-max normalized
+-- mem.long_term_facts, the same column carries BM25 relevance, min-max normalized
 -- within the candidate set.
 --
 -- The fts index never auto-updates (DuckDB fts semantics), so the engine
@@ -20,7 +20,7 @@ LOAD agentmemory;
 INSTALL fts;
 LOAD fts;
 
-PRAGMA create_fts_index('mem.facts', 'id', 'content', overwrite = 1);
+PRAGMA create_fts_index('mem.long_term_facts', 'id', 'content', overwrite = 1);
 
 INSERT INTO mem.meta (key, value) VALUES ('fts_indexed_at', now()::VARCHAR)
 ON CONFLICT DO UPDATE SET value = excluded.value;

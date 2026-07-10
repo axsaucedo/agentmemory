@@ -7,22 +7,22 @@ require agentmemory
 query I
 SELECT list_sort(list(table_name)) FROM information_schema.tables WHERE table_schema = 'mem'
 ----
-[digests, facts, meta, turns]
+[long_term_facts, medium_term_summaries, meta, short_term_turns]
 
 query I
 SELECT value FROM mem.meta WHERE key = 'schema_version'
 ----
-1
+2
 
 # Loading again is a no-op (schema and data survive)
 statement ok
-INSERT INTO mem.facts (content) VALUES ('survives re-load')
+INSERT INTO mem.long_term_facts (content) VALUES ('survives re-load')
 
 statement ok
 LOAD agentmemory
 
 query I
-SELECT count(*) FROM mem.facts WHERE content = 'survives re-load'
+SELECT count(*) FROM mem.long_term_facts WHERE content = 'survives re-load'
 ----
 1
 

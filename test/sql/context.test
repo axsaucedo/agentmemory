@@ -5,22 +5,22 @@
 require agentmemory
 
 statement ok
-INSERT INTO mem.turns (session_id, role, content, user_id) VALUES
+INSERT INTO mem.short_term_turns (session_id, role, content, user_id) VALUES
   ('s1', 'user', 'hello', 'u1'),
   ('s1', 'assistant', 'hi there', 'u1'),
   ('s2', 'user', 'other session', 'u1')
 
 statement ok
-INSERT INTO mem.turns (session_id, role, content, user_id, folded) VALUES
+INSERT INTO mem.short_term_turns (session_id, role, content, user_id, folded) VALUES
   ('s1', 'user', 'already folded away', 'u1', true)
 
 statement ok
-INSERT INTO mem.digests (session_id, version, content) VALUES
+INSERT INTO mem.medium_term_summaries (session_id, version, content) VALUES
   ('s1', 1, 'old digest'),
   ('s1', 2, 'Greeted each other')
 
 statement ok
-INSERT INTO mem.facts (content, embedding, user_id) VALUES
+INSERT INTO mem.long_term_facts (content, embedding, user_id) VALUES
   ('User prefers dark mode', [1.0, 0.0, 0.0]::FLOAT[], 'u1')
 
 # Only the latest digest, scoped facts, and unfolded turns of the session
