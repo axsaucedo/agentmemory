@@ -32,3 +32,8 @@ SELECT * FROM memory_stats()
 
 statement ok
 SELECT * FROM memory_expired()
+
+query I
+SELECT memory_extract(NULL) IS NULL
+----
+true

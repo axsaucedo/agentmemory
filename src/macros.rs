@@ -341,6 +341,30 @@ CASE WHEN query_text IS NULL THEN NULL ELSE
 END;
 "#;
 
+/// memory_extract: conversation text in, typed memory candidates out. The raw
+/// HTTP scalar receives explicit configuration while this public macro reads
+/// mem.meta. Endpoint/model remain independent from embeddings; only the API
+/// key environment-variable name sensibly falls back to embed_api_key_env.
+const EXTRACT: &str = r#"
+CREATE OR REPLACE MACRO memory_extract(input_text) AS
+CASE WHEN input_text IS NULL THEN NULL ELSE
+    memory_extract_http(
+        input_text,
+        coalesce(
+            (SELECT value FROM mem.meta WHERE key = 'extract_endpoint'),
+            error('memory_extract: no extract_endpoint configured in mem.meta — see examples/extract.sql')
+        ),
+        coalesce((SELECT value FROM mem.meta WHERE key = 'extract_model'), ''),
+        coalesce((SELECT value::BIGINT FROM mem.meta WHERE key = 'extract_timeout_ms'), 30000),
+        coalesce(
+            (SELECT value FROM mem.meta WHERE key = 'extract_api_key_env'),
+            (SELECT value FROM mem.meta WHERE key = 'embed_api_key_env'),
+            ''
+        )
+    )
+END;
+"#;
+
 /// memory_recall_text: the text-in convenience — embeds the query, then
 /// delegates to memory_recall with both the vector and the text, so hybrid
 /// fusion sees every signal. Behaviorally identical to calling memory_recall
@@ -436,9 +460,11 @@ pub fn register_macros(con: &Connection) -> duckdb::Result<()> {
     con.execute_batch(FOLD_PLAN)?;
     con.execute_batch(FOLD_NEEDED)?;
     con.execute_batch(WINDOW)?;
-    // Text conveniences bind against the memory_embed_http scalar (registered
-    // before any macro) and the recall/context macros above, in that order.
+    // Public HTTP macros bind against raw scalars registered before schema
+    // setup; text recall/context then bind against memory_embed and the read
+    // macros above, in that order.
     con.execute_batch(EMBED)?;
+    con.execute_batch(EXTRACT)?;
     con.execute_batch(RECALL_TEXT)?;
     con.execute_batch(CONTEXT_TEXT)?;
     Ok(())
