@@ -6,9 +6,10 @@ require agent_memory
 
 # Engine defaults are seeded in mem.meta at LOAD
 query II
-SELECT key, value FROM mem.meta WHERE key IN ('budget_tokens', 'fold_target_tokens') ORDER BY key
+SELECT key, value FROM mem.meta WHERE key IN ('budget_tokens', 'fold_target_tokens', 'fold_chunk_tokens') ORDER BY key
 ----
 budget_tokens	8000
+fold_chunk_tokens	2000
 fold_target_tokens	4000
 
 # Five turns with explicit token estimates and timestamps: 100 tokens each,
@@ -20,6 +21,19 @@ INSERT INTO mem.short_term_turns (session_id, role, content, token_estimate, eve
   ('s1', 'user',      'turn three', 100, TIMESTAMP '2026-01-01 10:02:00'),
   ('s1', 'assistant', 'turn four',  100, TIMESTAMP '2026-01-01 10:03:00'),
   ('s1', 'user',      'turn five',  100, TIMESTAMP '2026-01-01 10:04:00')
+
+# memory_window always returns one row, including below budget
+query IIIIRII
+SELECT unfolded_turns, unfolded_tokens, budget, fold_target, round(pct_used, 2), tokens_over_target, digest_version
+FROM memory_window('s1')
+----
+5	500	8000	4000	6.25	0	0
+
+query IIIIRII
+SELECT unfolded_turns, unfolded_tokens, budget, fold_target, round(pct_used, 2), tokens_over_target, digest_version
+FROM memory_window('empty-session')
+----
+0	0	8000	4000	0.00	0	0
 
 # Under budget: empty plan, no session flagged
 query I
@@ -147,3 +161,109 @@ query I
 SELECT count(*) FROM memory_context('s1') WHERE tier = 'digest'
 ----
 1
+
+# Chunked catch-up: an 800-token backlog takes two 200-token fold calls before
+# it falls under the 450-token budget. Each call advances one digest version.
+statement ok
+UPDATE mem.meta SET value = CASE key
+  WHEN 'budget_tokens' THEN '450'
+  WHEN 'fold_target_tokens' THEN '250'
+  ELSE '200'
+END
+WHERE key IN ('budget_tokens', 'fold_target_tokens', 'fold_chunk_tokens')
+
+statement ok
+INSERT INTO mem.short_term_turns (session_id, role, content, token_estimate, event_at)
+SELECT 'chunked', 'user', 'chunk turn ' || i, 100, TIMESTAMP '2026-02-01 10:00:00' + i * INTERVAL 1 MINUTE
+FROM range(1, 9) r(i)
+
+query IIIIRII
+SELECT unfolded_turns, unfolded_tokens, budget, fold_target, round(pct_used, 2), tokens_over_target, digest_version
+FROM memory_window('chunked')
+----
+8	800	450	250	177.78	550	0
+
+query II
+SELECT content, next_version FROM memory_fold_plan('chunked')
+----
+chunk turn 1	1
+chunk turn 2	1
+
+statement ok
+BEGIN TRANSACTION
+
+statement ok
+INSERT INTO mem.medium_term_summaries (session_id, version, content, covers_turns_to)
+SELECT 'chunked', any_value(next_version), string_agg(content, ', ' ORDER BY event_at), max(event_at)
+FROM memory_fold_plan('chunked') HAVING count(*) > 0
+
+statement ok
+UPDATE mem.short_term_turns SET folded = true
+WHERE id IN (SELECT id FROM memory_fold_plan('chunked'))
+
+statement ok
+COMMIT
+
+query II
+SELECT content, next_version FROM memory_fold_plan('chunked')
+----
+chunk turn 3	2
+chunk turn 4	2
+
+query II
+SELECT session_id, unfolded_tokens FROM memory_fold_needed()
+WHERE session_id = 'chunked'
+----
+chunked	600
+
+statement ok
+BEGIN TRANSACTION
+
+statement ok
+INSERT INTO mem.medium_term_summaries (session_id, version, content, covers_turns_to)
+SELECT 'chunked', any_value(next_version),
+    (SELECT content || ', ' FROM mem.medium_term_summaries WHERE session_id = 'chunked' ORDER BY version DESC LIMIT 1)
+    || string_agg(content, ', ' ORDER BY event_at),
+    max(event_at)
+FROM memory_fold_plan('chunked') HAVING count(*) > 0
+
+statement ok
+UPDATE mem.short_term_turns SET folded = true
+WHERE id IN (SELECT id FROM memory_fold_plan('chunked'))
+
+statement ok
+COMMIT
+
+query I
+SELECT count(*) FROM memory_fold_plan('chunked')
+----
+0
+
+query II
+SELECT version, covers_turns_to FROM mem.medium_term_summaries WHERE session_id = 'chunked' ORDER BY version
+----
+1	2026-02-01 10:02:00
+2	2026-02-01 10:04:00
+
+query IIIIRII
+SELECT unfolded_turns, unfolded_tokens, budget, fold_target, round(pct_used, 2), tokens_over_target, digest_version
+FROM memory_window('chunked')
+----
+4	400	450	250	88.89	150	2
+
+# A single turn larger than the chunk bound is still selected so folding can progress
+statement ok
+INSERT INTO mem.short_term_turns (session_id, role, content, token_estimate, event_at)
+VALUES ('oversized', 'user', 'oversized turn', 3000, TIMESTAMP '2026-03-01 10:00:00')
+
+query III
+SELECT content, tokens, next_version FROM memory_fold_plan('oversized')
+----
+oversized turn	3000	1
+
+# Empty sessions remain NULL-safe under configured thresholds
+query IIIIRII
+SELECT unfolded_turns, unfolded_tokens, budget, fold_target, round(pct_used, 2), tokens_over_target, digest_version
+FROM memory_window('still-empty')
+----
+0	0	450	250	0.00	0	0

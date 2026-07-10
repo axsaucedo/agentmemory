@@ -1,23 +1,26 @@
 -- The consolidation fold: short-term turns -> versioned session digest.
 --
 -- Folding is host-orchestrated (the extension cannot execute SQL after LOAD):
--- memory_fold_plan() computes the fold *selection* — which turns to fold and
--- the next digest version — and the host applies it with the DML below in one
--- transaction. The documented host pattern is one fold check per turn
--- boundary or write batch; the check is cheap when under budget.
+-- memory_fold_plan() computes one bounded, oldest-first chunk and its next
+-- digest version. The host applies it with the DML below in one transaction,
+-- then repeats while memory_fold_needed() still reports the session. Each
+-- chunk becomes its own digest version, so every summarizer call stays bounded.
 --
 -- Budget knobs live in mem.meta and are overridable per call:
 --   UPDATE mem.meta SET value = '16000' WHERE key = 'budget_tokens';
 --   UPDATE mem.meta SET value = '8000'  WHERE key = 'fold_target_tokens';
+--   UPDATE mem.meta SET value = '2000'  WHERE key = 'fold_chunk_tokens';
 
 LOAD agent_memory;
 
 -- Which sessions are over budget? (empty result = nothing to do)
 SELECT * FROM memory_fold_needed();
+SELECT * FROM memory_window('s1');
 
--- Fold one session. The digest content below is the verbatim fallback —
--- replace the string_agg expression with an LLM-produced summary of the same
--- rows for semantic compression (the plan rows carry role/content/event_at).
+-- Host catch-up loop:
+-- WHILE memory_fold_needed() contains 's1', run this transaction once. The
+-- digest content below is the verbatim fallback; in production summarize the
+-- previous digest plus exactly these plan rows with the LLM.
 BEGIN;
 
 INSERT INTO mem.medium_term_summaries (session_id, version, content, covers_turns_to)
@@ -38,6 +41,8 @@ WHERE id IN (SELECT id FROM memory_fold_plan('s1'));
 
 COMMIT;
 
--- Idempotent: with the folded turns marked, the plan is empty and re-running
--- the transaction inserts nothing and updates nothing.
-SELECT count(*) AS remaining_plan_rows FROM memory_fold_plan('s1');
+-- Observe progress, then repeat the transaction if the session is still over
+-- budget. memory_fold_plan('s1', max_batch := 1000) overrides the configured
+-- chunk size for one call when a smaller summarizer context requires it.
+SELECT * FROM memory_window('s1');
+SELECT * FROM memory_fold_needed() WHERE session_id = 's1';
