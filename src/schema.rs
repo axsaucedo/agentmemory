@@ -10,7 +10,7 @@ use duckdb::Connection;
 /// Version of the table schemas written by this build of the extension.
 /// Incremented independently of the crate version; forward-only migrations
 /// bring older stores up to date, newer stores fail loudly (ADR-0003).
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 const DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS mem;
@@ -70,6 +70,18 @@ CREATE TABLE IF NOT EXISTS mem.long_term_facts (
     expires_at TIMESTAMP,
     metadata JSON
 );
+
+CREATE TABLE IF NOT EXISTS mem.facts_history (
+    id UUID PRIMARY KEY DEFAULT uuid(),
+    fact_id UUID NOT NULL,
+    event VARCHAR NOT NULL CHECK (event IN ('ADD', 'UPDATE', 'DELETE', 'MERGE')),
+    old_content VARCHAR,
+    new_content VARCHAR,
+    old_structured JSON,
+    new_structured JSON,
+    actor VARCHAR,
+    created_at TIMESTAMP NOT NULL DEFAULT now()
+);
 "#;
 
 const STATE_VIEWS: &str = r#"
@@ -123,6 +135,7 @@ pub fn ensure_schema(con: &Connection) -> Result<bool, Box<dyn std::error::Error
     con.execute_batch(
         "ALTER TABLE mem.long_term_facts ADD COLUMN IF NOT EXISTS structured JSON;",
     )?;
+    // v3 -> v4 facts_history is created by the IF NOT EXISTS DDL above.
     con.execute_batch(STATE_VIEWS)?;
 
     con.execute(

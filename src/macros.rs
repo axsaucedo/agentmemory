@@ -214,7 +214,11 @@ FROM mem.short_term_turns
 UNION ALL
 SELECT 'digests', count(*), NULL, NULL, count(DISTINCT session_id),
     (SELECT value FROM mem.meta WHERE key = 'schema_version'), NULL
-FROM mem.medium_term_summaries;
+FROM mem.medium_term_summaries
+UNION ALL
+SELECT 'history', count(*), NULL, NULL, NULL,
+    (SELECT value FROM mem.meta WHERE key = 'schema_version'), NULL
+FROM mem.facts_history;
 "#;
 
 /// memory_expired: facts eligible for purging — TTL-expired and not pinned.
@@ -224,6 +228,70 @@ const EXPIRED: &str = r#"
 CREATE OR REPLACE MACRO memory_expired() AS TABLE
 SELECT * FROM mem.long_term_facts
 WHERE expires_at IS NOT NULL AND expires_at <= now() AND NOT pinned;
+"#;
+
+/// memory_reconcile_plan: pure, scope-explicit candidate discovery for a
+/// separate batched reconciliation pass. This deliberately uses deterministic
+/// leader-based grouping rather than recursive connected components: each row
+/// chooses its most-similar earlier row of the same kind above the threshold.
+const RECONCILE_PLAN: &str = r#"
+CREATE OR REPLACE MACRO memory_reconcile_plan(
+    for_user,
+    in_namespace := 'default',
+    for_agent := NULL,
+    threshold := 0.90
+) AS TABLE
+WITH scoped AS (
+    SELECT *
+    FROM mem.long_term_facts
+    WHERE user_id = for_user
+      AND namespace = in_namespace
+      AND (for_agent IS NULL OR agent_id = for_agent)
+      AND embedding IS NOT NULL
+      AND (expires_at IS NULL OR expires_at > now())
+), pairs AS (
+    SELECT
+        earlier.id AS leader_id,
+        later.id AS member_id,
+        earlier.kind,
+        earlier.content AS leader_content,
+        later.content AS member_content,
+        list_cosine_similarity(earlier.embedding, later.embedding) AS similarity,
+        earlier.created_at AS leader_created_at
+    FROM scoped later
+    JOIN scoped earlier
+      ON earlier.kind = later.kind
+     AND len(earlier.embedding) = len(later.embedding)
+     AND (earlier.created_at < later.created_at
+          OR (earlier.created_at = later.created_at AND earlier.id < later.id))
+), ranked AS (
+    SELECT *, row_number() OVER (
+        PARTITION BY member_id
+        ORDER BY similarity DESC, leader_created_at ASC, leader_id ASC
+    ) AS match_rank
+    FROM pairs
+    WHERE similarity >= threshold
+)
+SELECT
+    leader_id AS group_id,
+    leader_id,
+    member_id,
+    kind,
+    leader_content,
+    member_content,
+    similarity
+FROM ranked
+WHERE match_rank = 1
+ORDER BY leader_created_at, leader_id, member_id;
+"#;
+
+/// memory_history: newest-first mutation trail for one durable state row.
+/// Hosts write this log by convention in the same transaction as the mutation.
+const HISTORY: &str = r#"
+CREATE OR REPLACE MACRO memory_history(fact) AS TABLE
+SELECT * FROM mem.facts_history
+WHERE fact_id = fact
+ORDER BY created_at DESC, id DESC;
 "#;
 
 /// memory_fold_plan: the fold *selection* for one session (ADR-0001), pure
@@ -457,6 +525,8 @@ pub fn register_macros(con: &Connection) -> duckdb::Result<()> {
     con.execute_batch(CONTEXT)?;
     con.execute_batch(STATS)?;
     con.execute_batch(EXPIRED)?;
+    con.execute_batch(RECONCILE_PLAN)?;
+    con.execute_batch(HISTORY)?;
     con.execute_batch(FOLD_PLAN)?;
     con.execute_batch(FOLD_NEEDED)?;
     con.execute_batch(WINDOW)?;

@@ -1,0 +1,116 @@
+# name: test/sql/reconcile.test
+# description: scope-explicit duplicate planning and fact mutation history
+# group: [agent_memory]
+
+require agent_memory
+
+statement ok
+INSERT INTO mem.long_term_facts
+  (id, kind, content, structured, embedding, namespace, agent_id, user_id, created_at)
+VALUES
+  ('00000000-0000-0000-0000-000000000001', 'fact', 'User lives in Berlin', '{"source":"a"}', [1.0, 0.0]::FLOAT[], 'default', 'a1', 'u1', TIMESTAMP '2026-01-01 10:00:00'),
+  ('00000000-0000-0000-0000-000000000002', 'fact', 'The user is based in Berlin', '{"source":"b"}', [0.99, 0.01]::FLOAT[], 'default', 'a1', 'u1', TIMESTAMP '2026-01-01 10:01:00'),
+  ('00000000-0000-0000-0000-000000000003', 'fact', 'User prefers dark mode', NULL, [0.0, 1.0]::FLOAT[], 'default', 'a1', 'u1', TIMESTAMP '2026-01-01 10:02:00'),
+  ('00000000-0000-0000-0000-000000000004', 'fact', 'Dark theme is preferred', NULL, [0.1, 0.99]::FLOAT[], 'default', 'a1', 'u1', TIMESTAMP '2026-01-01 10:03:00'),
+  ('00000000-0000-0000-0000-000000000005', 'fact', 'Agent two duplicate', NULL, [1.0, 0.0]::FLOAT[], 'default', 'a2', 'u1', TIMESTAMP '2026-01-01 10:04:00'),
+  ('00000000-0000-0000-0000-000000000006', 'fact', 'Other user duplicate', NULL, [1.0, 0.0]::FLOAT[], 'default', 'a1', 'u2', TIMESTAMP '2026-01-01 10:05:00'),
+  ('00000000-0000-0000-0000-000000000007', 'fact', 'Other namespace duplicate', NULL, [1.0, 0.0]::FLOAT[], 'private', 'a1', 'u1', TIMESTAMP '2026-01-01 10:06:00')
+
+# Leader-based grouping is deterministic: each later fact picks its strongest
+# earlier match, with earlier creation/id as tie breakers.
+query I
+SELECT count(*) FROM memory_reconcile_plan(for_user := 'u1', for_agent := 'a1')
+----
+2
+
+query I
+SELECT count(*) FROM memory_reconcile_plan(for_user := 'u1', for_agent := 'a1')
+WHERE leader_id = member_id
+----
+0
+
+query IIR
+SELECT group_id::VARCHAR, member_id::VARCHAR, round(similarity, 4)
+FROM memory_reconcile_plan(for_user := 'u1', for_agent := 'a1')
+ORDER BY member_id
+----
+00000000-0000-0000-0000-000000000001	00000000-0000-0000-0000-000000000002	0.9999
+00000000-0000-0000-0000-000000000003	00000000-0000-0000-0000-000000000004	0.9949
+
+# Threshold and every scope dimension are respected.
+query I
+SELECT count(*) FROM memory_reconcile_plan(for_user := 'u1', for_agent := 'a1', threshold := 0.99999)
+----
+0
+
+query I
+SELECT count(*) FROM memory_reconcile_plan(for_user := 'u2', for_agent := 'a1')
+----
+0
+
+query I
+SELECT count(*) FROM memory_reconcile_plan(for_user := 'u1', in_namespace := 'private', for_agent := 'a1')
+----
+0
+
+# Record ADD and every reconciliation mutation in the same transaction.
+statement ok
+INSERT INTO mem.facts_history
+  (id, fact_id, event, new_content, new_structured, actor, created_at)
+VALUES
+  ('10000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001',
+   'ADD', 'User lives in Berlin', '{"source":"a"}', 'host', TIMESTAMP '2026-01-01 10:00:00')
+
+statement ok
+BEGIN TRANSACTION
+
+statement ok
+INSERT INTO mem.facts_history
+  (id, fact_id, event, old_content, new_content, old_structured, new_structured, actor, created_at)
+VALUES
+  ('10000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000001',
+   'MERGE', 'User lives in Berlin', 'User lives in Berlin, Germany',
+   '{"source":"a"}', '{"sources":["a","b"]}', 'reconcile', TIMESTAMP '2026-01-01 11:00:00'),
+  ('10000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000000002',
+   'DELETE', 'The user is based in Berlin', NULL,
+   '{"source":"b"}', NULL, 'reconcile', TIMESTAMP '2026-01-01 11:00:01')
+
+statement ok
+UPDATE mem.long_term_facts
+SET content = 'User lives in Berlin, Germany', structured = '{"sources":["a","b"]}'
+WHERE id = '00000000-0000-0000-0000-000000000001'
+
+statement ok
+DELETE FROM mem.long_term_facts
+WHERE id = '00000000-0000-0000-0000-000000000002'
+
+statement ok
+COMMIT
+
+query IIII
+SELECT event, old_content, new_content, actor
+FROM memory_history('00000000-0000-0000-0000-000000000001')
+----
+MERGE	User lives in Berlin	User lives in Berlin, Germany	reconcile
+ADD	NULL	User lives in Berlin	host
+
+query II
+SELECT event, old_content
+FROM memory_history(fact := '00000000-0000-0000-0000-000000000002')
+----
+DELETE	The user is based in Berlin
+
+query I
+SELECT total_rows FROM memory_stats() WHERE tier = 'history'
+----
+3
+
+# Re-LOAD is idempotent; the real persisted-v2 migration is covered in Python.
+statement ok
+LOAD agent_memory
+
+query I
+SELECT count(*) FROM information_schema.tables
+WHERE table_schema = 'mem' AND table_name = 'facts_history'
+----
+1
