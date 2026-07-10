@@ -1,4 +1,5 @@
 -- HNSW opt-in recipe: accelerating vector recall for large stores.
+-- Keyword-side acceleration and its reindex cadence are in examples/hybrid.sql.
 --
 -- Default recall is an exact brute-force scan over mem.long_term_facts.embedding —
 -- transactional, WAL-safe, correct under any filter, and milliseconds at

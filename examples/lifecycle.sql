@@ -3,11 +3,12 @@
 -- All memory state lives in ordinary tables under the `mem` schema, so every
 -- lifecycle operation is plain DML: it runs inside your own transaction, and
 -- there is nothing to unlearn. These are the canonical statements.
+-- See examples/reconcile.sql for the mutation-history convention.
 
 LOAD agent_memory;
 
 ------------------------------------------------------------------------------
--- Touch: record an access on recalled facts (feeds importance/consolidation).
+-- Touch: record an access on recalled long-term facts (feeds importance/reconciliation).
 ------------------------------------------------------------------------------
 UPDATE mem.long_term_facts
 SET access_count = access_count + 1, last_accessed_at = now()
@@ -25,7 +26,7 @@ WHERE expires_at IS NOT NULL AND expires_at <= now() AND NOT pinned;
 
 ------------------------------------------------------------------------------
 -- Erase: hard cross-tier deletion for a scope (e.g. a GDPR request for one
--- user). One transaction, digests of affected sessions first.
+-- user). One transaction, medium-term summaries of affected sessions first.
 ------------------------------------------------------------------------------
 BEGIN TRANSACTION;
 

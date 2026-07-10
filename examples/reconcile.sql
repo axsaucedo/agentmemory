@@ -1,5 +1,6 @@
 -- Batched reconciliation: pure candidate planning, host-owned apply DML,
 -- and an explicit mutation log in the same transaction.
+-- See examples/agent_state.sql for the shared state row and typed views.
 
 LOAD agent_memory;
 

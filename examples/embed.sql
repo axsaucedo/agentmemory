@@ -1,4 +1,6 @@
 -- In-engine embeddings: text in, memories out (ADR-0004 Layer 1).
+-- This is the embedding half of the one-statement pipeline in
+-- examples/extract.sql.
 --
 -- memory_embed(text) calls a configured OpenAI-compatible /embeddings
 -- endpoint — OpenAI, Azure OpenAI, Ollama, LiteLLM, vLLM, TEI all speak the

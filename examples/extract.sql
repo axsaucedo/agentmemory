@@ -1,4 +1,6 @@
 -- Layer-2 extraction: raw conversation text -> atomic agent-state candidates.
+-- This builds on examples/agent_state.sql and uses memory_embed as configured
+-- in examples/embed.sql.
 
 LOAD agent_memory;
 
@@ -43,7 +45,7 @@ FROM (
 ------------------------------------------------------------------------------
 
 -- Extract-at-fold sketch. Run extraction before marking this plan chunk folded;
--- then write the chunk's next digest and mark the same ids folded in the host's
+-- then write the chunk's next summary and mark the same ids folded in the host's
 -- transaction (examples/fold.sql). A malformed/network response aborts without
 -- touching state.
 WITH fold_text AS (

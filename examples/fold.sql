@@ -1,10 +1,12 @@
--- The consolidation fold: short-term turns -> versioned session digest.
+-- The fold: short-term turns -> versioned medium-term summaries.
+-- Start with examples/demo.sql; extraction from a fold chunk is shown in
+-- examples/extract.sql.
 --
 -- Folding is host-orchestrated (the extension cannot execute SQL after LOAD):
 -- memory_fold_plan() computes one bounded, oldest-first chunk and its next
--- digest version. The host applies it with the DML below in one transaction,
+-- summary version. The host applies it with the DML below in one transaction,
 -- then repeats while memory_fold_needed() still reports the session. Each
--- chunk becomes its own digest version, so every summarizer call stays bounded.
+-- chunk becomes its own summary version, so every summarizer call stays bounded.
 --
 -- Budget knobs live in mem.meta and are overridable per call:
 --   UPDATE mem.meta SET value = '16000' WHERE key = 'budget_tokens';
@@ -19,8 +21,8 @@ SELECT * FROM memory_window('s1');
 
 -- Host catch-up loop:
 -- WHILE memory_fold_needed() contains 's1', run this transaction once. The
--- digest content below is the verbatim fallback; in production summarize the
--- previous digest plus exactly these plan rows with the LLM.
+-- summary content below is the verbatim fallback; in production summarize the
+-- previous summary plus exactly these plan rows with the LLM.
 BEGIN;
 
 INSERT INTO mem.medium_term_summaries (session_id, version, content, covers_turns_to)

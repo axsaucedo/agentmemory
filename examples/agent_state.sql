@@ -1,5 +1,7 @@
 -- One long-term row shape for facts, todos, plans and working-set entities.
 -- kind is deliberately open vocabulary; structured carries optional typed JSON.
+-- Continue with examples/extract.sql for text-in creation and
+-- examples/reconcile.sql for batched cleanup and history.
 
 LOAD agent_memory;
 
