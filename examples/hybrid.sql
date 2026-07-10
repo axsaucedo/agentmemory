@@ -11,7 +11,7 @@
 -- Stale rows are not lost: they degrade per-row to the LIKE fallback inside
 -- the BM25 flavor, so recall stays behaviorally consistent between modes.
 
-LOAD agentmemory;
+LOAD agent_memory;
 
 ------------------------------------------------------------------------------
 -- Reindex: run after write batches, or when memory_stats shows staleness.

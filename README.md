@@ -1,9 +1,9 @@
-# agentmemory
+# agent_memory
 
-An embedded, end-to-end agent memory engine as a DuckDB extension. `LOAD agentmemory` turns any DuckDB database — a file on disk or an in-memory instance — into a tiered memory store for AI agents: no server, no sidecar, no external vector database.
+An embedded, end-to-end agent memory engine as a DuckDB extension. `LOAD agent_memory` turns any DuckDB database — a file on disk or an in-memory instance — into a tiered memory store for AI agents: no server, no sidecar, no external vector database.
 
 ```sql
-LOAD agentmemory;
+LOAD agent_memory;
 
 -- Store memories: plain SQL on plain tables.
 INSERT INTO mem.long_term_facts (content, embedding, user_id, importance)
@@ -71,10 +71,10 @@ make debug       # or: make release
 make test
 ```
 
-The built extension lands in `build/<debug|release>/agentmemory.duckdb_extension`; load it with `allow_unsigned_extensions` enabled:
+The built extension lands in `build/<debug|release>/agent_memory.duckdb_extension`; load it with `allow_unsigned_extensions` enabled:
 
 ```sh
-duckdb -unsigned -c "LOAD 'build/release/agentmemory.duckdb_extension'; FROM memory_stats();"
+duckdb -unsigned -c "LOAD 'build/release/agent_memory.duckdb_extension'; FROM memory_stats();"
 ```
 
 ## License

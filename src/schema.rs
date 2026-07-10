@@ -107,7 +107,7 @@ pub fn ensure_schema(con: &Connection) -> Result<bool, Box<dyn std::error::Error
     )?;
     if stored > SCHEMA_VERSION {
         return Err(format!(
-            "memory store schema_version {stored} is newer than this extension supports ({SCHEMA_VERSION}); upgrade the agentmemory extension"
+            "memory store schema_version {stored} is newer than this extension supports ({SCHEMA_VERSION}); upgrade the agent_memory extension"
         )
         .into());
     }

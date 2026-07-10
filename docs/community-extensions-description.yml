@@ -3,10 +3,10 @@
 # NOT yet submitted (ADR-0005: community submission happens once the surface
 # has settled post-v0.1.0). To submit: PR this file to
 # https://github.com/duckdb/community-extensions as
-# extensions/agentmemory/description.yml — the registry builds from the
+# extensions/agent_memory/description.yml — the registry builds from the
 # ref below, so pin it to the release tag being submitted.
 extension:
-  name: agentmemory
+  name: agent_memory
   description: An embedded end-to-end agent memory engine — tiered memory (turns/digests/facts), scoped hybrid recall, consolidation and in-engine embeddings for AI agents
   version: 0.1.0
   language: Rust
@@ -22,12 +22,12 @@ repo:
 
 docs:
   hello_world: |
-    LOAD agentmemory;
+    LOAD agent_memory;
     INSERT INTO mem.long_term_facts (content, embedding, user_id)
     VALUES ('User prefers short answers', [0.1, 0.9, 0.0]::FLOAT[], 'u1');
     SELECT content, score FROM memory_recall([0.1, 0.9, 0.0]::FLOAT[], for_user := 'u1');
   extended_description: |
-    `LOAD agentmemory` turns any DuckDB database into a tiered memory store
+    `LOAD agent_memory` turns any DuckDB database into a tiered memory store
     for AI agents: short-term turns, medium-term digests and long-term facts
     as plain tables under the `mem` schema, with scoped hybrid recall
     (semantic + BM25/LIKE keyword + recency + importance), prompt-ready

@@ -10,7 +10,7 @@
 --   UPDATE mem.meta SET value = '16000' WHERE key = 'budget_tokens';
 --   UPDATE mem.meta SET value = '8000'  WHERE key = 'fold_target_tokens';
 
-LOAD agentmemory;
+LOAD agent_memory;
 
 -- Which sessions are over budget? (empty result = nothing to do)
 SELECT * FROM memory_fold_needed();

@@ -88,8 +88,8 @@ def main():
     assert server.requests[-1][1]["input"] == ["alpha", "beta", "gamma"]
 
     # API key: mem.meta names the environment variable, never holds the key.
-    os.environ["AGENTMEMORY_TEST_KEY"] = "test-secret"
-    con.execute("INSERT INTO mem.meta VALUES ('embed_api_key_env', 'AGENTMEMORY_TEST_KEY')")
+    os.environ["AGENT_MEMORY_TEST_KEY"] = "test-secret"
+    con.execute("INSERT INTO mem.meta VALUES ('embed_api_key_env', 'AGENT_MEMORY_TEST_KEY')")
     con.execute("SELECT memory_embed('authed')").fetchone()
     assert server.requests[-1][0].get("Authorization") == "Bearer test-secret"
 

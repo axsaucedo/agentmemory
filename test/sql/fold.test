@@ -1,8 +1,8 @@
 # name: test/sql/fold.test
 # description: consolidation fold — memory_fold_plan selection, applied DML, idempotency
-# group: [agentmemory]
+# group: [agent_memory]
 
-require agentmemory
+require agent_memory
 
 # Engine defaults are seeded in mem.meta at LOAD
 query II

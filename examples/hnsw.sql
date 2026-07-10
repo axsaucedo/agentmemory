@@ -15,7 +15,7 @@
 -- WAL-recovered — a crash between checkpoints can corrupt it (drop and
 -- recreate to repair); deletes degrade the graph until recreated.
 
-LOAD agentmemory;
+LOAD agent_memory;
 
 INSTALL vss;
 LOAD vss;

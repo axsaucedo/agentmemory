@@ -1,8 +1,8 @@
 # name: test/sql/load.test
 # description: LOAD creates the mem schema idempotently and versions it
-# group: [agentmemory]
+# group: [agent_memory]
 
-require agentmemory
+require agent_memory
 
 query I
 SELECT list_sort(list(table_name)) FROM information_schema.tables WHERE table_schema = 'mem'
@@ -19,7 +19,7 @@ statement ok
 INSERT INTO mem.long_term_facts (content) VALUES ('survives re-load')
 
 statement ok
-LOAD agentmemory
+LOAD agent_memory
 
 query I
 SELECT count(*) FROM mem.long_term_facts WHERE content = 'survives re-load'
