@@ -6,7 +6,7 @@ An embedded, end-to-end agent memory engine as a DuckDB extension. `LOAD agentme
 LOAD agentmemory;
 
 -- Store memories: plain SQL on plain tables.
-INSERT INTO mem.facts (content, embedding, user_id, importance)
+INSERT INTO mem.long_term_facts (content, embedding, user_id, importance)
 VALUES ('User prefers short answers', [0.1, 0.9, 0.0]::FLOAT[], 'u1', 0.7);
 
 -- Recall: scoped hybrid retrieval with explainable scores.
@@ -20,7 +20,7 @@ SELECT tier, content FROM memory_context('session-1', for_user := 'u1');
 With an embedding endpoint configured (two `mem.meta` keys — see below), text goes in directly:
 
 ```sql
-INSERT INTO mem.facts (content, embedding, user_id)
+INSERT INTO mem.long_term_facts (content, embedding, user_id)
 SELECT 'User prefers short answers', memory_embed('User prefers short answers'), 'u1';
 
 SELECT content, score FROM memory_recall_text('what style does the user like?', for_user := 'u1');
@@ -32,9 +32,9 @@ Three tiers, all ordinary DuckDB tables under the `mem` schema:
 
 | Tier | Table | Holds |
 |---|---|---|
-| Short-term | `mem.turns` | Verbatim conversation turns per session |
-| Medium-term | `mem.digests` | Rolling, versioned per-session summaries |
-| Long-term | `mem.facts` | Atomic facts with embeddings, scoping envelope (namespace/agent/user/session), importance, pinning and TTL |
+| Short-term | `mem.short_term_turns` | Verbatim conversation turns per session |
+| Medium-term | `mem.medium_term_summaries` | Rolling, versioned per-session summaries |
+| Long-term | `mem.long_term_facts` | Atomic facts with embeddings, scoping envelope (namespace/agent/user/session), importance, pinning and TTL |
 
 `memory_recall` fuses four signals — semantic similarity, keyword relevance, recency decay and importance — with per-row weight renormalization, returning every component score alongside the total. `memory_stats()`, `memory_expired()` and `memory_fold_needed()` provide observability.
 
@@ -46,7 +46,7 @@ When a session's unfolded turns exceed the token budget (`mem.meta` knobs, defau
 
 ### Hybrid keyword recall
 
-With an `fts` index over `mem.facts` (two documented statements, re-run to reindex), `score_keyword` upgrades from LIKE containment to BM25 relevance, min-max normalized — with a per-row LIKE fallback for rows the index doesn't cover yet, and `fts_stale_rows` in `memory_stats()` showing when to reindex. See [`examples/hybrid.sql`](examples/hybrid.sql).
+With an `fts` index over `mem.long_term_facts` (two documented statements, re-run to reindex), `score_keyword` upgrades from LIKE containment to BM25 relevance, min-max normalized — with a per-row LIKE fallback for rows the index doesn't cover yet, and `fts_stale_rows` in `memory_stats()` showing when to reindex. See [`examples/hybrid.sql`](examples/hybrid.sql).
 
 ### In-engine embeddings (opt-in)
 

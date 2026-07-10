@@ -96,7 +96,7 @@ def main():
     # The ADR-0004 invariant: text-in recall is behaviorally identical to
     # vector-in recall over the embedded query.
     con.execute(
-        """INSERT INTO mem.facts (content, embedding, user_id)
+        """INSERT INTO mem.long_term_facts (content, embedding, user_id)
            SELECT c, memory_embed(c), 'u1'
            FROM (VALUES ('the sky is blue'), ('grass is green'), ('water is wet')) v(c)"""
     )
@@ -112,7 +112,7 @@ def main():
     assert by_text[0][0] == "grass is green", by_text
 
     # memory_context_text assembles the fact tier by text.
-    con.execute("INSERT INTO mem.turns (session_id, role, content) VALUES ('s1', 'user', 'hi')")
+    con.execute("INSERT INTO mem.short_term_turns (session_id, role, content) VALUES ('s1', 'user', 'hi')")
     tiers = con.execute(
         "SELECT tier, content FROM memory_context_text('s1', 'water is wet', k := 1, for_user := 'u1')"
     ).fetchall()

@@ -10,7 +10,7 @@ use duckdb::Connection;
 /// Version of the table schemas written by this build of the extension.
 /// Incremented independently of the crate version; forward-only migrations
 /// bring older stores up to date, newer stores fail loudly (ADR-0003).
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 const DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS mem;
@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS mem.meta (
 );
 
 -- Short-term tier: verbatim conversation turns (ADR-0001).
-CREATE TABLE IF NOT EXISTS mem.turns (
+CREATE TABLE IF NOT EXISTS mem.short_term_turns (
     id UUID PRIMARY KEY DEFAULT uuid(),
     session_id VARCHAR NOT NULL,
     namespace VARCHAR NOT NULL DEFAULT 'default',
@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS mem.turns (
 );
 
 -- Medium-term tier: rolling per-session digests, versioned monotonically.
-CREATE TABLE IF NOT EXISTS mem.digests (
+CREATE TABLE IF NOT EXISTS mem.medium_term_summaries (
     id UUID PRIMARY KEY DEFAULT uuid(),
     session_id VARCHAR NOT NULL,
     version INTEGER NOT NULL,
@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS mem.digests (
 -- Long-term tier: atomic facts carrying the full envelope (ADR-0001).
 -- embedding is a variable-length FLOAT[] list so any model dimension coexists
 -- without DDL ceremony (ADR-0003).
-CREATE TABLE IF NOT EXISTS mem.facts (
+CREATE TABLE IF NOT EXISTS mem.long_term_facts (
     id UUID PRIMARY KEY DEFAULT uuid(),
     kind VARCHAR NOT NULL DEFAULT 'fact',
     content VARCHAR NOT NULL,
@@ -111,7 +111,11 @@ pub fn ensure_schema(con: &Connection) -> Result<bool, Box<dyn std::error::Error
         )
         .into());
     }
-    // stored < SCHEMA_VERSION is where forward-only migrations will apply once
-    // schema version 2 exists; at version 1 there is nothing to migrate.
+    if stored < SCHEMA_VERSION {
+        con.execute(
+            "UPDATE mem.meta SET value = ? WHERE key = 'schema_version'",
+            [SCHEMA_VERSION.to_string()],
+        )?;
+    }
     Ok(true)
 }

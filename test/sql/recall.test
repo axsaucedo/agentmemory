@@ -5,7 +5,7 @@
 require agentmemory
 
 statement ok
-INSERT INTO mem.facts (content, embedding, user_id, agent_id, importance, event_at) VALUES
+INSERT INTO mem.long_term_facts (content, embedding, user_id, agent_id, importance, event_at) VALUES
   ('User prefers dark mode', [1.0, 0.0, 0.0]::FLOAT[], 'u1', 'a1', 0.9, now() - INTERVAL 1 DAY),
   ('User lives in Berlin',   [0.0, 1.0, 0.0]::FLOAT[], 'u1', 'a1', 0.5, now() - INTERVAL 10 DAY),
   ('User dislikes popups',   [0.9, 0.1, 0.0]::FLOAT[], 'u1', 'a2', 0.5, now() - INTERVAL 100 DAY),
@@ -58,7 +58,7 @@ WHERE score_semantic IS NOT NULL
 
 # Expired facts are hidden by default and included on request
 statement ok
-INSERT INTO mem.facts (content, user_id, expires_at) VALUES ('stale', 'u1', now() - INTERVAL 1 MINUTE)
+INSERT INTO mem.long_term_facts (content, user_id, expires_at) VALUES ('stale', 'u1', now() - INTERVAL 1 MINUTE)
 
 query I
 SELECT count(*) FROM memory_recall(NULL, for_user := 'u1')
@@ -72,7 +72,7 @@ SELECT count(*) FROM memory_recall(NULL, for_user := 'u1', include_expired := tr
 
 # Pinned facts get an importance bonus, still capped at 1.0
 statement ok
-INSERT INTO mem.facts (content, user_id, importance, pinned) VALUES ('pinned rule', 'u3', 0.9, true)
+INSERT INTO mem.long_term_facts (content, user_id, importance, pinned) VALUES ('pinned rule', 'u3', 0.9, true)
 
 query R
 SELECT score_importance FROM memory_recall(NULL, for_user := 'u3', k := 1)

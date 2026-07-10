@@ -1,14 +1,14 @@
 -- HNSW opt-in recipe: accelerating vector recall for large stores.
 --
--- Default recall is an exact brute-force scan over mem.facts.embedding —
+-- Default recall is an exact brute-force scan over mem.long_term_facts.embedding —
 -- transactional, WAL-safe, correct under any filter, and milliseconds at
 -- agent-memory scale (ADR-0003). Reach for this recipe only when a profiled
 -- deployment outgrows the scan.
 --
--- vss HNSW indexes require a fixed-dimension ARRAY column, while mem.facts
+-- vss HNSW indexes require a fixed-dimension ARRAY column, while mem.long_term_facts
 -- stores variable FLOAT[] lists so any model dimension coexists. The recipe is
 -- therefore a host-materialized projection: a fixed-ARRAY side table indexed
--- by vss, joined back to mem.facts by id. The host owns refreshing it (same
+-- by vss, joined back to mem.long_term_facts by id. The host owns refreshing it (same
 -- explicit-maintenance posture as the fts reindex, examples/hybrid.sql).
 --
 -- Caveats you accept (vss experimental persistence): the index is not
@@ -22,12 +22,12 @@ LOAD vss;
 SET hnsw_enable_experimental_persistence = true;
 
 -- Materialize / refresh the projection for one embedding dimension (384 here).
-CREATE OR REPLACE TABLE mem.facts_indexed AS
+CREATE OR REPLACE TABLE mem.long_term_facts_indexed AS
 SELECT id, embedding::FLOAT[384] AS embedding
-FROM mem.facts
+FROM mem.long_term_facts
 WHERE embedding IS NOT NULL AND len(embedding) = 384;
 
-CREATE INDEX IF NOT EXISTS facts_hnsw ON mem.facts_indexed
+CREATE INDEX IF NOT EXISTS facts_hnsw ON mem.long_term_facts_indexed
 USING HNSW (embedding) WITH (metric = 'cosine');
 
 -- Accelerated candidate pre-selection: HNSW shortlist first (the optimizer
@@ -35,7 +35,7 @@ USING HNSW (embedding) WITH (metric = 'cosine');
 -- scoring on the shortlist via the ordinary recall macro.
 WITH shortlist AS (
     SELECT id
-    FROM mem.facts_indexed
+    FROM mem.long_term_facts_indexed
     ORDER BY array_cosine_distance(embedding, $query::FLOAT[384])
     LIMIT 200
 )

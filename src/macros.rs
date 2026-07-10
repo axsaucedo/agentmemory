@@ -13,17 +13,17 @@
 
 use duckdb::Connection;
 
-/// memory_recall: scoped hybrid recall over mem.facts with weighted linear
+/// memory_recall: scoped hybrid recall over mem.long_term_facts with weighted linear
 /// fusion (ADR-0001, ADR-0003). Component scores are returned alongside the
 /// total so ranking is explainable.
 ///
 /// The keyword signal has two flavors behind the same score_keyword column:
 /// BM25 through the fts index when `PRAGMA create_fts_index` has been run on
-/// mem.facts (min-max normalized within the candidate set, falling back
+/// mem.long_term_facts (min-max normalized within the candidate set, falling back
 /// per-row to LIKE containment for rows the index does not cover — i.e. rows
 /// written since the last reindex, or true non-matches), and plain LIKE
 /// containment otherwise. DuckDB macros bind eagerly, so the flavor is chosen
-/// at LOAD time by probing for the fts_mem_facts schema (see register_macros).
+/// at LOAD time by probing for the fts_mem_long_term_facts schema (see register_macros).
 ///
 /// Weights renormalize per row over the signals actually present: a NULL
 /// query_embedding (or dimension mismatch) drops the semantic term, a NULL
@@ -46,7 +46,7 @@ CREATE OR REPLACE MACRO memory_recall(
 ) AS TABLE
 WITH candidates AS (
     SELECT f.*
-    FROM mem.facts f
+    FROM mem.long_term_facts f
     WHERE f.namespace = in_namespace
       AND (for_agent IS NULL OR f.agent_id = for_agent)
       AND (for_user IS NULL OR f.user_id = for_user)
@@ -121,7 +121,7 @@ const KW_BM25: &str = r#"
         SELECT
             c2.*,
             CASE WHEN query_text IS NOT NULL
-                 THEN fts_mem_facts.match_bm25(c2.id, query_text)
+                 THEN fts_mem_long_term_facts.match_bm25(c2.id, query_text)
             END AS bm25_raw
         FROM candidates c2
     ) c
@@ -146,9 +146,9 @@ SELECT * FROM (
         d.content,
         d.created_at AS ts,
         NULL::DOUBLE AS score
-    FROM mem.digests d
+    FROM mem.medium_term_summaries d
     WHERE d.session_id = for_session
-      AND d.version = (SELECT max(version) FROM mem.digests WHERE session_id = for_session)
+      AND d.version = (SELECT max(version) FROM mem.medium_term_summaries WHERE session_id = for_session)
     UNION ALL
     SELECT 'fact', r.id, r.content, r.event_at, r.score
     FROM memory_recall(
@@ -160,7 +160,7 @@ SELECT * FROM (
     ) r
     UNION ALL
     SELECT 'turn', t.id, t.content, t.event_at, NULL::DOUBLE
-    FROM mem.turns t
+    FROM mem.short_term_turns t
     WHERE t.session_id = for_session AND NOT t.folded
 )
 ORDER BY CASE tier WHEN 'digest' THEN 0 WHEN 'fact' THEN 1 ELSE 2 END, ts ASC;
@@ -184,15 +184,15 @@ SELECT
          THEN count(*) FILTER (created_at >
              (SELECT value::TIMESTAMP FROM mem.meta WHERE key = 'fts_indexed_at'))
     END AS fts_stale_rows
-FROM mem.facts
+FROM mem.long_term_facts
 UNION ALL
 SELECT 'turns', count(*), count(*) FILTER (folded), NULL, count(DISTINCT session_id),
     (SELECT value FROM mem.meta WHERE key = 'schema_version'), NULL
-FROM mem.turns
+FROM mem.short_term_turns
 UNION ALL
 SELECT 'digests', count(*), NULL, NULL, count(DISTINCT session_id),
     (SELECT value FROM mem.meta WHERE key = 'schema_version'), NULL
-FROM mem.digests;
+FROM mem.medium_term_summaries;
 "#;
 
 /// memory_expired: facts eligible for purging — TTL-expired and not pinned.
@@ -200,7 +200,7 @@ FROM mem.digests;
 /// it stays inside the host's transaction.
 const EXPIRED: &str = r#"
 CREATE OR REPLACE MACRO memory_expired() AS TABLE
-SELECT * FROM mem.facts
+SELECT * FROM mem.long_term_facts
 WHERE expires_at IS NOT NULL AND expires_at <= now() AND NOT pinned;
 "#;
 
@@ -227,7 +227,7 @@ WITH ordered AS (
             OVER (ORDER BY t.event_at DESC, t.created_at DESC, t.id) AS kept_tokens,
         sum(coalesce(t.token_estimate, cast(ceil(length(t.content) / 4.0) AS BIGINT)))
             OVER () AS total_tokens
-    FROM mem.turns t
+    FROM mem.short_term_turns t
     WHERE t.session_id = for_session AND NOT t.folded
 )
 SELECT
@@ -236,7 +236,7 @@ SELECT
     o.content,
     o.tokens,
     o.event_at,
-    (SELECT coalesce(max(version), 0) + 1 FROM mem.digests WHERE session_id = for_session) AS next_version
+    (SELECT coalesce(max(version), 0) + 1 FROM mem.medium_term_summaries WHERE session_id = for_session) AS next_version
 FROM ordered o
 WHERE o.total_tokens > coalesce(budget, (SELECT value::BIGINT FROM mem.meta WHERE key = 'budget_tokens'))
   AND o.kept_tokens > coalesce(target, (SELECT value::BIGINT FROM mem.meta WHERE key = 'fold_target_tokens'))
@@ -251,7 +251,7 @@ SELECT
     session_id,
     sum(coalesce(token_estimate, cast(ceil(length(content) / 4.0) AS BIGINT))) AS unfolded_tokens,
     any_value(coalesce(budget, (SELECT value::BIGINT FROM mem.meta WHERE key = 'budget_tokens'))) AS budget_tokens
-FROM mem.turns
+FROM mem.short_term_turns
 WHERE NOT folded
 GROUP BY session_id
 HAVING unfolded_tokens > budget_tokens;
@@ -339,12 +339,12 @@ SELECT * FROM memory_context(
 );
 "#;
 
-/// True when a host has run `PRAGMA create_fts_index('mem.facts', ...)` — the
-/// fts extension materializes the index as the fts_mem_facts schema, which
+/// True when a host has run `PRAGMA create_fts_index('mem.long_term_facts', ...)` — the
+/// fts extension materializes the index as the fts_mem_long_term_facts schema, which
 /// persists in the database file across reopens.
 fn fts_index_present(con: &Connection) -> bool {
     con.query_row(
-        "SELECT count(*) FROM duckdb_schemas() WHERE schema_name = 'fts_mem_facts'",
+        "SELECT count(*) FROM duckdb_schemas() WHERE schema_name = 'fts_mem_long_term_facts'",
         [],
         |row| row.get::<_, i64>(0),
     )

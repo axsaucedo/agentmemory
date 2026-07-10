@@ -20,12 +20,12 @@ SELECT * FROM memory_fold_needed();
 -- rows for semantic compression (the plan rows carry role/content/event_at).
 BEGIN;
 
-INSERT INTO mem.digests (session_id, version, content, covers_turns_to)
+INSERT INTO mem.medium_term_summaries (session_id, version, content, covers_turns_to)
 SELECT
     's1',
     any_value(next_version),
     coalesce(
-        (SELECT content || e'\n' FROM mem.digests
+        (SELECT content || e'\n' FROM mem.medium_term_summaries
          WHERE session_id = 's1' ORDER BY version DESC LIMIT 1),
         ''
     ) || string_agg(role || ': ' || content, e'\n' ORDER BY event_at),
@@ -33,7 +33,7 @@ SELECT
 FROM memory_fold_plan('s1')
 HAVING count(*) > 0;
 
-UPDATE mem.turns SET folded = true
+UPDATE mem.short_term_turns SET folded = true
 WHERE id IN (SELECT id FROM memory_fold_plan('s1'));
 
 COMMIT;

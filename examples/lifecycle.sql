@@ -9,7 +9,7 @@ LOAD agentmemory;
 ------------------------------------------------------------------------------
 -- Touch: record an access on recalled facts (feeds importance/consolidation).
 ------------------------------------------------------------------------------
-UPDATE mem.facts
+UPDATE mem.long_term_facts
 SET access_count = access_count + 1, last_accessed_at = now()
 WHERE id IN (
     SELECT id FROM memory_recall([1.0, 0.0, 0.0]::FLOAT[], for_user := 'u1', k := 5)
@@ -20,7 +20,7 @@ WHERE id IN (
 ------------------------------------------------------------------------------
 SELECT count(*) AS to_purge FROM memory_expired();
 
-DELETE FROM mem.facts
+DELETE FROM mem.long_term_facts
 WHERE expires_at IS NOT NULL AND expires_at <= now() AND NOT pinned;
 
 ------------------------------------------------------------------------------
@@ -29,13 +29,13 @@ WHERE expires_at IS NOT NULL AND expires_at <= now() AND NOT pinned;
 ------------------------------------------------------------------------------
 BEGIN TRANSACTION;
 
-DELETE FROM mem.digests WHERE session_id IN (
-    SELECT session_id FROM mem.turns WHERE user_id = 'u1'
+DELETE FROM mem.medium_term_summaries WHERE session_id IN (
+    SELECT session_id FROM mem.short_term_turns WHERE user_id = 'u1'
     UNION
-    SELECT session_id FROM mem.facts WHERE user_id = 'u1' AND session_id IS NOT NULL
+    SELECT session_id FROM mem.long_term_facts WHERE user_id = 'u1' AND session_id IS NOT NULL
 );
-DELETE FROM mem.facts WHERE user_id = 'u1';
-DELETE FROM mem.turns WHERE user_id = 'u1';
+DELETE FROM mem.long_term_facts WHERE user_id = 'u1';
+DELETE FROM mem.short_term_turns WHERE user_id = 'u1';
 
 COMMIT;
 
