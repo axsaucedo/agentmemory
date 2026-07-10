@@ -111,12 +111,28 @@ def main():
     assert by_text == by_vector, (by_text, by_vector)
     assert by_text[0][0] == "grass is green", by_text
 
+    # The text convenience forwards the optional kind filter.
+    con.execute(
+        """INSERT INTO mem.long_term_facts
+               (kind, content, structured, embedding, user_id, session_id)
+           VALUES ('todo', 'mow the grass', '{"status":"pending"}',
+                   memory_embed('mow the grass'), 'u1', 's1')"""
+    )
+    todo_rows = con.execute(
+        "SELECT kind, content FROM memory_recall_text('mow the grass', for_user := 'u1', kind := 'todo')"
+    ).fetchall()
+    assert todo_rows == [("todo", "mow the grass")], todo_rows
+
     # memory_context_text assembles the fact tier by text.
     con.execute("INSERT INTO mem.short_term_turns (session_id, role, content) VALUES ('s1', 'user', 'hi')")
     tiers = con.execute(
         "SELECT tier, content FROM memory_context_text('s1', 'water is wet', k := 1, for_user := 'u1')"
     ).fetchall()
     assert ("fact", "water is wet") in tiers and ("turn", "hi") in tiers, tiers
+    todo_context = con.execute(
+        "SELECT content FROM memory_context_text('s1', 'water is wet', k := 1, for_user := 'u1', include_todos := true) WHERE tier = 'todos'"
+    ).fetchone()[0]
+    assert todo_context == "## Open todos\n- mow the grass", todo_context
 
     # Clean failure: an unreachable endpoint fails the call with a clear
     # message; Layer 0 (vectors in, DML, recall) keeps working untouched.
@@ -127,9 +143,9 @@ def main():
     except duckdb.Error as e:
         assert "memory_embed" in str(e), e
     counts = con.execute("SELECT total_rows FROM memory_stats() WHERE tier = 'facts'").fetchone()[0]
-    assert counts == 3, counts
+    assert counts == 4, counts
     assert con.execute(
-        "SELECT content FROM memory_recall(NULL, query_text := 'grass', for_user := 'u1')"
+        "SELECT content FROM memory_recall(NULL, query_text := 'grass', for_user := 'u1', kind := 'fact')"
     ).fetchone()[0] == "grass is green"
 
     con.close()

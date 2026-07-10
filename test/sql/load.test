@@ -7,12 +7,12 @@ require agent_memory
 query I
 SELECT list_sort(list(table_name)) FROM information_schema.tables WHERE table_schema = 'mem'
 ----
-[long_term_facts, medium_term_summaries, meta, short_term_turns]
+[long_term_facts, medium_term_summaries, meta, plans, short_term_turns, todos, working_set]
 
 query I
 SELECT value FROM mem.meta WHERE key = 'schema_version'
 ----
-2
+3
 
 # Loading again is a no-op (schema and data survive)
 statement ok
