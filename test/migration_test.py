@@ -33,7 +33,7 @@ CREATE TABLE mem.long_term_facts (
     expires_at TIMESTAMP,
     metadata JSON
 );
-INSERT INTO mem.long_term_facts (content) VALUES ('survives v3 migration');
+INSERT INTO mem.long_term_facts (content) VALUES ('survives migration');
 """
 
 
@@ -53,9 +53,10 @@ def main():
             "AND column_name='structured' AND data_type='JSON'"
         ).fetchone()[0]
         assert columns == 1, columns
-        assert con.execute("SELECT value FROM mem.meta WHERE key='schema_version'").fetchone()[0] == "3"
-        assert con.execute("SELECT content FROM mem.long_term_facts").fetchone()[0] == "survives v3 migration"
+        assert con.execute("SELECT value FROM mem.meta WHERE key='schema_version'").fetchone()[0] == "4"
+        assert con.execute("SELECT content FROM mem.long_term_facts").fetchone()[0] == "survives migration"
         assert con.execute("SELECT count(*) FROM mem.todos").fetchone()[0] == 0
+        assert con.execute("SELECT count(*) FROM mem.facts_history").fetchone()[0] == 0
         con.close()
     print("migration test: OK")
 

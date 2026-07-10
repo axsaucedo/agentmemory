@@ -73,6 +73,12 @@ FROM (
 
 Run extraction per exchange for immediate memory, at session/write checkpoints for fewer calls, or at fold time over the bounded `memory_fold_plan` chunk. See [`examples/extract.sql`](examples/extract.sql) for configuration and the extract-at-fold sketch.
 
+### Reconciliation and audit
+
+Writes remain instant ADD-only DML. Unlike mem0's inline per-add reconciliation, reconciliation here is a separate batched pass. `memory_reconcile_plan(for_user := ..., in_namespace := ..., for_agent := ..., threshold := 0.90)` is a pure SQL plan over one explicit scope. It uses variable-length-list cosine similarity and deterministic leader-based grouping: each active row selects its most-similar earlier row of the same kind above the threshold. This simpler grouping is intentionally not recursive connected-component clustering.
+
+The host reviews each leader/member pair, optionally asks an LLM to merge or resolve contradictions, then applies accepted changes in one transaction. The same transaction records every `ADD`, `UPDATE`, `DELETE` or `MERGE` in `mem.facts_history`; `memory_history(fact := id)` returns one row's newest-first trail, and `memory_stats()` reports the total history count. History is by-convention DML rather than automatic because DuckDB has no triggers. A host may delete merged members or mark them superseded in `structured` and expire them from default recall. See [`examples/reconcile.sql`](examples/reconcile.sql) for the complete plan/apply/history pattern.
+
 ### Consolidation: the fold loop
 
 When a session's unfolded turns exceed the token budget, `memory_fold_plan(session)` returns one oldest-first chunk plus the next digest version. The `mem.meta` defaults are `budget_tokens=8000`, `fold_target_tokens=4000` and `fold_chunk_tokens=2000`; `max_batch` overrides the chunk size per call, and one oversized turn is always returned so progress cannot stall. The host applies each chunk as its own digest version, summarizing the previous digest plus that chunk, and repeats while `memory_fold_needed()` reports the session. `memory_window(session)` always returns its current turn/token counts, thresholds, percentage used, tokens over target and latest digest version—even below budget or with no turns. See [`examples/fold.sql`](examples/fold.sql).
