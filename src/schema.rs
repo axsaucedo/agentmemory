@@ -10,7 +10,7 @@ use duckdb::Connection;
 /// Version of the table schemas written by this build of the extension.
 /// Incremented independently of the crate version; forward-only migrations
 /// bring older stores up to date, newer stores fail loudly (ADR-0003).
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 const DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS mem;
@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS mem.long_term_facts (
     id UUID PRIMARY KEY DEFAULT uuid(),
     kind VARCHAR NOT NULL DEFAULT 'fact',
     content VARCHAR NOT NULL,
+    structured JSON,
     embedding FLOAT[],
     namespace VARCHAR NOT NULL DEFAULT 'default',
     agent_id VARCHAR,
@@ -71,6 +72,37 @@ CREATE TABLE IF NOT EXISTS mem.long_term_facts (
 );
 "#;
 
+const STATE_VIEWS: &str = r#"
+CREATE OR REPLACE VIEW mem.todos AS
+SELECT
+    id, content AS title,
+    structured->>'status' AS status,
+    structured->'depends_on' AS depends_on,
+    namespace, agent_id, user_id, session_id,
+    importance, pinned, expires_at, event_at, created_at, metadata
+FROM mem.long_term_facts
+WHERE kind = 'todo';
+
+CREATE OR REPLACE VIEW mem.plans AS
+SELECT
+    id, content AS title,
+    structured->'steps' AS steps,
+    namespace, agent_id, user_id, session_id,
+    importance, pinned, expires_at, event_at, created_at, metadata
+FROM mem.long_term_facts
+WHERE kind = 'plan';
+
+CREATE OR REPLACE VIEW mem.working_set AS
+SELECT
+    id, content,
+    structured->>'entity_type' AS entity_type,
+    structured->>'value' AS value,
+    namespace, agent_id, user_id, session_id,
+    importance, pinned, expires_at, event_at, created_at, metadata
+FROM mem.long_term_facts
+WHERE kind = 'entity';
+"#;
+
 /// Create the memory schema idempotently and verify the schema version.
 ///
 /// Returns `Ok(false)` when the database is read-only (creation skipped
@@ -84,6 +116,14 @@ pub fn ensure_schema(con: &Connection) -> Result<bool, Box<dyn std::error::Error
         }
         return Err(Box::new(e));
     }
+
+    // v2 -> v3: generalize long-term rows with an optional typed payload.
+    // DuckDB supports IF NOT EXISTS here, keeping both migration and reload
+    // idempotent without constraining the deliberately open kind vocabulary.
+    con.execute_batch(
+        "ALTER TABLE mem.long_term_facts ADD COLUMN IF NOT EXISTS structured JSON;",
+    )?;
+    con.execute_batch(STATE_VIEWS)?;
 
     con.execute(
         "INSERT INTO mem.meta (key, value) VALUES ('schema_version', ?) ON CONFLICT DO NOTHING",

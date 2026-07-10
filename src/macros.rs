@@ -37,6 +37,7 @@ CREATE OR REPLACE MACRO memory_recall(
     for_agent := NULL,
     for_user := NULL,
     for_session := NULL,
+    kind := NULL,
     w_semantic := 0.55,
     w_keyword := 0.20,
     w_recency := 0.15,
@@ -44,13 +45,16 @@ CREATE OR REPLACE MACRO memory_recall(
     half_life_days := 30.0,
     include_expired := false
 ) AS TABLE
-WITH candidates AS (
+WITH args AS (
+    SELECT kind AS filter_kind
+), candidates AS (
     SELECT f.*
-    FROM mem.long_term_facts f
+    FROM mem.long_term_facts f, args a
     WHERE f.namespace = in_namespace
       AND (for_agent IS NULL OR f.agent_id = for_agent)
       AND (for_user IS NULL OR f.user_id = for_user)
       AND (for_session IS NULL OR f.session_id = for_session)
+      AND (a.filter_kind IS NULL OR f.kind = a.filter_kind)
       AND (include_expired OR f.expires_at IS NULL OR f.expires_at > now())
 ),
 kw AS (
@@ -137,7 +141,8 @@ CREATE OR REPLACE MACRO memory_context(
     in_namespace := 'default',
     for_user := NULL,
     query_embedding := NULL,
-    query_text := NULL
+    query_text := NULL,
+    include_todos := false
 ) AS TABLE
 SELECT * FROM (
     SELECT
@@ -156,14 +161,31 @@ SELECT * FROM (
         query_text := query_text,
         k := k,
         in_namespace := in_namespace,
-        for_user := for_user
+        for_user := for_user,
+        kind := 'fact'
     ) r
     UNION ALL
     SELECT 'turn', t.id, t.content, t.event_at, NULL::DOUBLE
     FROM mem.short_term_turns t
     WHERE t.session_id = for_session AND NOT t.folded
+    UNION ALL
+    SELECT
+        'todos',
+        NULL::UUID,
+        '## Open todos' || e'\n' || string_agg('- ' || todo.content, e'\n' ORDER BY todo.created_at, todo.id),
+        max(todo.created_at),
+        NULL::DOUBLE
+    FROM mem.long_term_facts todo
+    WHERE include_todos
+      AND todo.kind = 'todo'
+      AND todo.namespace = in_namespace
+      AND (for_user IS NULL OR todo.user_id = for_user)
+      AND (todo.session_id IS NULL OR todo.session_id = for_session)
+      AND (todo.expires_at IS NULL OR todo.expires_at > now())
+      AND ((todo.structured->>'status') IS NULL OR (todo.structured->>'status') NOT IN ('done', 'cancelled'))
+    HAVING count(*) > 0
 )
-ORDER BY CASE tier WHEN 'digest' THEN 0 WHEN 'fact' THEN 1 ELSE 2 END, ts ASC;
+ORDER BY CASE tier WHEN 'digest' THEN 0 WHEN 'fact' THEN 1 WHEN 'turn' THEN 2 ELSE 3 END, ts ASC;
 "#;
 
 /// memory_stats: per-tier observability — row counts, pinned/folded counts,
@@ -332,6 +354,7 @@ CREATE OR REPLACE MACRO memory_recall_text(
     for_agent := NULL,
     for_user := NULL,
     for_session := NULL,
+    kind := NULL,
     w_semantic := 0.55,
     w_keyword := 0.20,
     w_recency := 0.15,
@@ -347,6 +370,7 @@ SELECT * FROM memory_recall(
     for_agent := for_agent,
     for_user := for_user,
     for_session := for_session,
+    kind := kind,
     w_semantic := w_semantic,
     w_keyword := w_keyword,
     w_recency := w_recency,
@@ -363,7 +387,8 @@ CREATE OR REPLACE MACRO memory_context_text(
     query_text,
     k := 5,
     in_namespace := 'default',
-    for_user := NULL
+    for_user := NULL,
+    include_todos := false
 ) AS TABLE
 SELECT * FROM memory_context(
     for_session,
@@ -371,7 +396,8 @@ SELECT * FROM memory_context(
     in_namespace := in_namespace,
     for_user := for_user,
     query_embedding := memory_embed(query_text),
-    query_text := query_text
+    query_text := query_text,
+    include_todos := include_todos
 );
 "#;
 

@@ -34,11 +34,24 @@ Three tiers, all ordinary DuckDB tables under the `mem` schema:
 |---|---|---|
 | Short-term | `mem.short_term_turns` | Verbatim conversation turns per session |
 | Medium-term | `mem.medium_term_summaries` | Rolling, versioned per-session summaries |
-| Long-term | `mem.long_term_facts` | Atomic facts with embeddings, scoping envelope (namespace/agent/user/session), importance, pinning and TTL |
+| Long-term | `mem.long_term_facts` | Facts and structured agent state with embeddings, scoping envelope (namespace/agent/user/session), importance, pinning and TTL |
 
 `memory_recall` fuses four signals — semantic similarity, keyword relevance, recency decay and importance — with per-row weight renormalization, returning every component score alongside the total. `memory_stats()`, `memory_expired()`, `memory_fold_needed()` and `memory_window(session)` provide observability.
 
 Because memory is just tables, every mutation — storing, touching, purging, hard erasure (e.g. GDPR) — is plain DML inside your own transactions. See [`examples/demo.sql`](examples/demo.sql) and [`examples/lifecycle.sql`](examples/lifecycle.sql).
+
+### Beyond conversation: todos, plans, working set
+
+`mem.long_term_facts` is the agent's durable state file: `content` remains the recallable text, while nullable `structured JSON` carries a typed payload. The documented `kind` vocabulary is intentionally open and has no `CHECK` constraint:
+
+| Kind | Purpose | Example structured payload |
+|---|---|---|
+| `fact` (default) | Durable knowledge and preferences | `NULL` or application JSON |
+| `todo` | Scoped work awaiting action | `{"status":"pending","depends_on":["todo-id"]}` |
+| `plan` | Ordered intended work | `{"steps":["implement","test"]}` |
+| `entity` | Current working-set references | `{"entity_type":"file","value":"src/main.rs"}` |
+
+The SELECT-only views `mem.todos`, `mem.plans` and `mem.working_set` expose useful JSON fields without hiding the source row's scope and lifecycle columns. `memory_recall(..., kind := 'todo')` narrows retrieval to one kind; omitting `kind` preserves all-kind recall. `memory_context(..., include_todos := true)` appends an `## Open todos` block for in-scope todos whose status is neither `done` nor `cancelled`. See [`examples/agent_state.sql`](examples/agent_state.sql).
 
 ### Consolidation: the fold loop
 

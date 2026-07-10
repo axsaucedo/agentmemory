@@ -36,7 +36,7 @@ def main():
         con.execute(f"LOAD '{EXT}'")
         rows = con.execute("SELECT content FROM memory_recall([0.5, 0.5, 0.0]::FLOAT[], k := 1)").fetchall()
         assert rows == [("survives reopen",)], rows
-        assert con.execute("SELECT value FROM mem.meta WHERE key='schema_version'").fetchone()[0] == "2"
+        assert con.execute("SELECT value FROM mem.meta WHERE key='schema_version'").fetchone()[0] == "3"
         con.close()
     print("reopen test: OK")
 

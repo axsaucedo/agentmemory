@@ -1,0 +1,83 @@
+# name: test/sql/agent_state.test
+# description: generalized agent state, typed views, kind recall and todo context
+# group: [agent_memory]
+
+require agent_memory
+
+statement ok
+INSERT INTO mem.long_term_facts
+  (kind, content, structured, embedding, user_id, session_id, created_at)
+VALUES
+  ('fact', 'User prefers concise answers', NULL, [1.0, 0.0]::FLOAT[], 'u1', NULL, TIMESTAMP '2026-01-01 10:00:00'),
+  ('todo', 'Ship schema', '{"status":"pending","depends_on":["todo-0"]}', [1.0, 0.0]::FLOAT[], 'u1', 's1', TIMESTAMP '2026-01-01 10:01:00'),
+  ('todo', 'Already done', '{"status":"done"}', NULL, 'u1', 's1', TIMESTAMP '2026-01-01 10:02:00'),
+  ('todo', 'Write docs', NULL, NULL, 'u1', 's1', TIMESTAMP '2026-01-01 10:03:00'),
+  ('todo', 'Other user todo', '{"status":"pending"}', NULL, 'u2', 's1', TIMESTAMP '2026-01-01 10:04:00'),
+  ('plan', 'Release plan', '{"steps":["test","publish"]}', NULL, 'u1', NULL, TIMESTAMP '2026-01-01 10:05:00'),
+  ('entity', 'Current file', '{"entity_type":"file","value":"src/main.rs"}', NULL, 'u1', NULL, TIMESTAMP '2026-01-01 10:06:00')
+
+# Typed views project JSON payload fields and remain ordinary SELECT-only views
+query III
+SELECT title, status, depends_on::VARCHAR FROM mem.todos
+WHERE user_id = 'u1' AND title = 'Ship schema'
+----
+Ship schema	pending	["todo-0"]
+
+query II
+SELECT title, steps::VARCHAR FROM mem.plans WHERE user_id = 'u1'
+----
+Release plan	["test","publish"]
+
+query III
+SELECT content, entity_type, value FROM mem.working_set WHERE user_id = 'u1'
+----
+Current file	file	src/main.rs
+
+# Default recall still spans all kinds; the optional kind filter narrows it
+query I
+SELECT count(*) FROM memory_recall(NULL, for_user := 'u1', k := 20)
+----
+6
+
+query I
+SELECT count(*) FROM memory_recall(NULL, for_user := 'u1', kind := 'todo', k := 20)
+----
+3
+
+query I
+SELECT count(*) FROM memory_recall(NULL, for_user := 'u1', kind := 'plan', k := 20)
+----
+1
+
+# Todos are absent by default and opt in as one open-todos context block.
+# Done todos and other scopes are excluded; NULL status is open.
+query I
+SELECT count(*) FROM memory_context('s1', for_user := 'u1') WHERE tier = 'todos'
+----
+0
+
+query I
+SELECT count(*) FROM memory_context('s1', for_user := 'u1') WHERE tier = 'fact'
+----
+1
+
+query I
+SELECT replace(content, chr(10), ' / ')
+FROM memory_context('s1', for_user := 'u1', include_todos := true)
+WHERE tier = 'todos'
+----
+## Open todos / - Ship schema / - Write docs
+
+# Re-LOAD is idempotent: no duplicate column and views remain available.
+# test/migration_test.py covers first-load migration from a persisted v2 shape.
+statement ok
+LOAD agent_memory
+
+query I
+SELECT count(*) FROM information_schema.columns
+WHERE table_schema = 'mem' AND table_name = 'long_term_facts' AND column_name = 'structured'
+----
+1
+
+statement ok
+SELECT * FROM mem.todos
