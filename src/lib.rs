@@ -16,6 +16,7 @@
 //! modes and keeps every mutation inside the host's transaction.
 
 mod embed;
+mod extract;
 mod macros;
 mod schema;
 
@@ -26,6 +27,7 @@ use duckdb::{duckdb_entrypoint_c_api, Connection, Result};
 #[duckdb_entrypoint_c_api()]
 pub unsafe fn extension_entrypoint(con: Connection) -> Result<(), Box<dyn Error>> {
     embed::register_scalar(&con)?;
+    extract::register_scalar(&con)?;
     let writable = schema::ensure_schema(&con)?;
     if writable {
         macros::register_macros(&con)?;

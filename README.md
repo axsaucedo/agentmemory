@@ -53,6 +53,26 @@ Because memory is just tables, every mutation — storing, touching, purging, ha
 
 The SELECT-only views `mem.todos`, `mem.plans` and `mem.working_set` expose useful JSON fields without hiding the source row's scope and lifecycle columns. `memory_recall(..., kind := 'todo')` narrows retrieval to one kind; omitting `kind` preserves all-kind recall. `memory_context(..., include_todos := true)` appends an `## Open todos` block for in-scope todos whose status is neither `done` nor `cancelled`. See [`examples/agent_state.sql`](examples/agent_state.sql).
 
+### Text in, memories out
+
+`memory_extract(text)` calls a configured OpenAI-compatible `/chat/completions` endpoint and returns a native list of candidate structs (`content`, `kind`, `importance`, `structured`). Configure `extract_endpoint` and optionally `extract_model`, `extract_timeout_ms` (default 30000), and `extract_api_key_env` in `mem.meta`; the API-key setting falls back to `embed_api_key_env`, while chat and embedding endpoints remain independent. NULL input returns NULL, small talk may return an empty list, and malformed or failed responses abort the calling query without touching state. Extraction makes one chat request per input row.
+
+The resulting one-statement add pipeline is atomic:
+
+```sql
+INSERT INTO mem.long_term_facts
+    (content, kind, importance, structured, embedding, user_id)
+SELECT c.content, c.kind, c.importance, c.structured,
+       memory_embed(c.content), 'u1'
+FROM (
+    SELECT unnest(memory_extract(
+        'user: call me Alex, and remind me to renew my passport'
+    )) AS c
+);
+```
+
+Run extraction per exchange for immediate memory, at session/write checkpoints for fewer calls, or at fold time over the bounded `memory_fold_plan` chunk. See [`examples/extract.sql`](examples/extract.sql) for configuration and the extract-at-fold sketch.
+
 ### Consolidation: the fold loop
 
 When a session's unfolded turns exceed the token budget, `memory_fold_plan(session)` returns one oldest-first chunk plus the next digest version. The `mem.meta` defaults are `budget_tokens=8000`, `fold_target_tokens=4000` and `fold_chunk_tokens=2000`; `max_batch` overrides the chunk size per call, and one oversized turn is always returned so progress cannot stall. The host applies each chunk as its own digest version, summarizing the previous digest plus that chunk, and repeats while `memory_fold_needed()` reports the session. `memory_window(session)` always returns its current turn/token counts, thresholds, percentage used, tokens over target and latest digest version—even below budget or with no turns. See [`examples/fold.sql`](examples/fold.sql).
@@ -71,7 +91,7 @@ Default vector recall is an exact scan — transactional and correct under any f
 
 ## Status
 
-v0.1.0: Phase 1 (core store: schema, recall, context assembly, lifecycle), Phase 2 (BM25 hybrid recall, consolidation fold loop, HNSW recipe) and Phase 3 (in-engine embedding client, text-in recall/context) are complete.
+v0.1.0: Phase 1 (core store: schema, recall, context assembly, lifecycle), Phase 2 (BM25 hybrid recall, consolidation fold loop, HNSW recipe) and Phase 3 (in-engine embedding and extraction clients, text-in recall/context) are complete.
 
 ## Building
 
